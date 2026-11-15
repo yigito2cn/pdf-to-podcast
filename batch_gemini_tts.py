@@ -22,6 +22,7 @@ from pipeline.provider_errors import (
     classify_provider_error,
     parse_retry_after_seconds,
 )
+from pipeline.subtitles import write_chunk_subtitles
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -1012,10 +1013,24 @@ def main() -> None:
             output_file=partial_file,
             silence_ms=args.silence_ms,
         )
+        partial_subtitle_file = partial_file.with_suffix(".srt")
+        write_chunk_subtitles(
+            audio_files=successful_wav_files,
+            text_directory=input_dir,
+            subtitle_file=partial_subtitle_file,
+            silence_after_ms=args.silence_ms,
+            reference_audio_file=partial_file,
+        )
         report["partial_audio"] = partial_details
         report["partial_audio"]["file"] = str(partial_file)
+        report["partial_audio"]["subtitle_file"] = str(
+            partial_subtitle_file
+        )
         if state_store is not None and state is not None:
             state.outputs["partial_podcast"] = str(partial_file)
+            state.outputs["partial_podcast_subtitle"] = str(
+                partial_subtitle_file
+            )
             state_store.save(state)
         print(f"Kısmi podcast: {partial_file}")
 
@@ -1027,8 +1042,20 @@ def main() -> None:
             output_file=final_file,
             silence_ms=args.silence_ms,
         )
+        final_subtitle_file = final_file.with_suffix(".srt")
+        write_chunk_subtitles(
+            audio_files=successful_wav_files,
+            text_directory=input_dir,
+            subtitle_file=final_subtitle_file,
+            silence_after_ms=args.silence_ms,
+            reference_audio_file=final_file,
+        )
+        final_details["subtitle_file"] = str(final_subtitle_file)
 
         report["final_audio"] = final_details
+        if state_store is not None and state is not None:
+            state.outputs["podcast_subtitle"] = str(final_subtitle_file)
+            state_store.save(state)
 
         print(
             f"Final dosya: {final_file}"

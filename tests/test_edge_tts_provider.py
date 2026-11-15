@@ -24,7 +24,9 @@ class FakeCommunicator:
 
 
 class EdgeTtsProviderTests(unittest.TestCase):
-    def test_chunk_failure_merges_valid_cached_audio_as_partial(self) -> None:
+    def test_chunk_failure_merges_valid_cached_audio_as_partial(
+        self
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             input_directory = root / "chunks"
@@ -46,17 +48,27 @@ class EdgeTtsProviderTests(unittest.TestCase):
                     b"".join(path.read_bytes() for path in files)
                 )
 
-            with self.assertRaises(EdgeTTSPartialError) as raised:
-                generate_edge_tts(
-                    input_directory=input_directory,
-                    output_directory=output_directory,
-                    final_file=root / "podcast_edge.mp3",
-                    communicate_factory=FailingCommunicator,
-                    merger=fake_merger,
-                )
+            with patch(
+                "pipeline.subtitles.audio_duration_seconds",
+                return_value=1.0,
+            ), patch(
+                "pipeline.subtitles._detect_silence_centers",
+                return_value=[],
+            ):
+                with self.assertRaises(EdgeTTSPartialError) as raised:
+                    generate_edge_tts(
+                        input_directory=input_directory,
+                        output_directory=output_directory,
+                        final_file=root / "podcast_edge.mp3",
+                        communicate_factory=FailingCommunicator,
+                        merger=fake_merger,
+                    )
 
             self.assertEqual(raised.exception.completed_chunks, 1)
             self.assertTrue(raised.exception.partial_file.is_file())
+            self.assertTrue(
+                raised.exception.partial_file.with_suffix(".srt").is_file()
+            )
 
     def test_merge_uses_an_mp3_temporary_extension(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -127,7 +139,9 @@ class EdgeTtsProviderTests(unittest.TestCase):
                 ["tts_chunk_0003.txt"],
             )
 
-    def test_edge_chunks_resume_from_source_hash_metadata(self) -> None:
+    def test_edge_chunks_resume_from_source_hash_metadata(
+        self
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             input_directory = root / "chunks"
@@ -143,26 +157,34 @@ class EdgeTtsProviderTests(unittest.TestCase):
 
             FakeCommunicator.calls = 0
             final_file = root / "podcast.mp3"
-            first = generate_edge_tts(
-                input_directory=input_directory,
-                output_directory=output_directory,
-                final_file=final_file,
-                communicate_factory=FakeCommunicator,
-                merger=fake_merger,
-            )
-            second = generate_edge_tts(
-                input_directory=input_directory,
-                output_directory=output_directory,
-                final_file=final_file,
-                communicate_factory=FakeCommunicator,
-                merger=fake_merger,
-            )
+            with patch(
+                "pipeline.subtitles.audio_duration_seconds",
+                return_value=1.0,
+            ), patch(
+                "pipeline.subtitles._detect_silence_centers",
+                return_value=[],
+            ):
+                first = generate_edge_tts(
+                    input_directory=input_directory,
+                    output_directory=output_directory,
+                    final_file=final_file,
+                    communicate_factory=FakeCommunicator,
+                    merger=fake_merger,
+                )
+                second = generate_edge_tts(
+                    input_directory=input_directory,
+                    output_directory=output_directory,
+                    final_file=final_file,
+                    communicate_factory=FakeCommunicator,
+                    merger=fake_merger,
+                )
 
             self.assertEqual(FakeCommunicator.calls, 2)
             self.assertEqual(first["completed_chunks"], 2)
             self.assertEqual(second["completed_chunks"], 2)
             self.assertEqual(first["source_total_chunks"], 2)
             self.assertGreater(final_file.stat().st_size, 100)
+            self.assertTrue(final_file.with_suffix(".srt").is_file())
 
 
 if __name__ == "__main__":

@@ -6,6 +6,9 @@ import tempfile
 import wave
 from pathlib import Path
 
+from pipeline.subtitles import SubtitleSegment, write_srt
+
+
 PROJECT_DIR = Path(__file__).resolve().parent
 
 DEFAULT_TEXT_DIR = PROJECT_DIR / "tts_partial_chunks"
@@ -554,6 +557,32 @@ def main() -> None:
         encoding="utf-8",
     )
 
+    subtitle_file = output_audio.with_suffix(".srt")
+    subtitle_segments = []
+    for index, pair in enumerate(completed_pairs):
+        next_provider = (
+            completed_pairs[index + 1]["provider"]
+            if index < len(completed_pairs) - 1
+            else None
+        )
+        subtitle_segments.append(
+            SubtitleSegment(
+                text=pair["text"],
+                duration_seconds=pair["audio"]["duration_seconds"],
+                silence_after_seconds=(
+                    args.silence_ms / 1000
+                    if next_provider is not None
+                    and pair["provider"] != next_provider
+                    else 0
+                ),
+            )
+        )
+    write_srt(
+        subtitle_segments,
+        subtitle_file,
+        reference_audio_file=output_audio,
+    )
+
     chunk_report = []
 
     for pair in completed_pairs:
@@ -580,6 +609,7 @@ def main() -> None:
         "combined_text_characters": len(combined_text),
         "output_text": str(output_text),
         "output_audio": str(output_audio),
+        "subtitle_file": str(subtitle_file),
         "final_audio": final_audio_information,
         "chunks": chunk_report,
     }

@@ -258,6 +258,7 @@ Her dosya her job'da bulunmayabilir:
 - `podcast.wav`: tamamlanan Gemini TTS sesi
 - `podcast_partial.wav`: kota veya günlük hedef anında mevcut WAV parçalarının birleşimi
 - `podcast_edge.mp3`: Gemini TTS kullanılamadığında Edge TTS fallback çıktısı
+- `.srt` dosyaları: Yanındaki WAV/MP3 süresi ve algılanan konuşma duraklarına göre zamanlanmış altyazı. Durak bulunmayan yerlerde hece ağırlıklı tahmin kullanılır; bu yöntem forced alignment değildir ve zamanlama yine yaklaşık olabilir.
 
 Ara dosyalar ve resume verileri:
 
