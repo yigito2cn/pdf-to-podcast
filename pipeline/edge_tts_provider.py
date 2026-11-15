@@ -12,6 +12,7 @@ from pipeline.cache import (
     validate_cached_output,
     write_cache_metadata,
 )
+from pipeline.subtitles import write_chunk_subtitles
 
 
 DEFAULT_EDGE_VOICE = "tr-TR-EmelNeural"
@@ -259,12 +260,24 @@ def generate_edge_tts(
             final_file.stem + "_partial" + final_file.suffix
         )
         merger(mp3_files, partial_file)
+        write_chunk_subtitles(
+            audio_files=mp3_files,
+            text_directory=input_directory,
+            subtitle_file=partial_file.with_suffix(".srt"),
+            reference_audio_file=partial_file,
+        )
         raise EdgeTTSPartialError(
             error,
             partial_file,
             len(mp3_files),
         ) from error
     merger(mp3_files, final_file)
+    write_chunk_subtitles(
+        audio_files=mp3_files,
+        text_directory=input_directory,
+        subtitle_file=final_file.with_suffix(".srt"),
+        reference_audio_file=final_file,
+    )
     return {
         "provider": "edge_tts",
         "voice": voice,

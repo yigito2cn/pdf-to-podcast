@@ -66,6 +66,8 @@ Kurallar:
 17. Yinelenen metni yalnızca açıkça aynı metnin OCR tekrarıysa kaldır.
 18. Yalnızca temizlenmiş metni döndür.
 19. Açıklama, Markdown veya kod bloğu ekleme.
+20. Sayfa numaralarını kaldır.
+21. Eğer metinde dipnotlar varsa kaldır.
 """.strip()
 
 

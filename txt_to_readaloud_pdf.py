@@ -1,5 +1,5 @@
 import argparse
-import os
+import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -22,36 +22,42 @@ from reportlab.platypus import (
 PROJECT_DIR = Path(__file__).resolve().parent
 
 DEFAULT_INPUT = (
-    PROJECT_DIR / "podcast_final_text_verified.txt"
+    PROJECT_DIR / "./output/208-251/clean_text.txt"
 )
 
 DEFAULT_OUTPUT = (
-    PROJECT_DIR / "readaloud_document.pdf"
+    PROJECT_DIR / "./output/208-251/readaloud_document.pdf"
 )
 
 
 def find_font():
-    """
-    Türkçe karakterleri destekleyen bir Windows fontu bulur.
-    """
-
-    possible_fonts = [
-        Path(
-            "C:/Windows/Fonts/segoeui.ttf"
-        ),
-        Path(
-            "C:/Windows/Fonts/arial.ttf"
-        ),
-        Path(
-            "C:/Windows/Fonts/calibri.ttf"
-        ),
-        Path(
-            "C:/Windows/Fonts/DejaVuSans.ttf"
-        ),
-        Path(
-            "C:/Windows/Fonts/NotoSans-Regular.ttf"
-        ),
-    ]
+    if sys.platform == "darwin":
+        possible_fonts = [
+            Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+            Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
+            Path("/Library/Fonts/Arial.ttf"),
+            Path("/Library/Fonts/NotoSans-Regular.ttf"),
+            Path.home() / "Library/Fonts/Arial.ttf",
+            Path.home() / "Library/Fonts/NotoSans-Regular.ttf",
+            Path("/opt/homebrew/share/fonts/NotoSans-Regular.ttf"),
+            Path("/usr/local/share/fonts/NotoSans-Regular.ttf"),
+        ]
+    elif sys.platform == "win32":
+        possible_fonts = [
+            Path("C:/Windows/Fonts/segoeui.ttf"),
+            Path("C:/Windows/Fonts/arial.ttf"),
+            Path("C:/Windows/Fonts/calibri.ttf"),
+            Path("C:/Windows/Fonts/DejaVuSans.ttf"),
+            Path("C:/Windows/Fonts/NotoSans-Regular.ttf"),
+        ]
+    else:
+        possible_fonts = [
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+            Path("/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"),
+            Path.home() / ".local/share/fonts/DejaVuSans.ttf",
+            Path.home() / ".local/share/fonts/NotoSans-Regular.ttf",
+        ]
 
     for font_path in possible_fonts:
         if font_path.exists():
@@ -59,8 +65,7 @@ def find_font():
 
     raise FileNotFoundError(
         "Türkçe karakterleri destekleyen bir font bulunamadı. "
-        "Segoe UI, Arial, Calibri, DejaVu Sans veya "
-        "Noto Sans fontlarından birini yükleyin."
+        "Arial, DejaVu Sans veya Noto Sans fontlarından birini yükleyin."
     )
 
 

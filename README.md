@@ -11,10 +11,13 @@ kota durumunda kaldigi yerden devam edebilen Python pipeline'i.
 - Mekanik on temizlik ve Gemini metin temizligi
 - Gemini kullanilamazsa Groq metin fallback'i
 - Her durumda `clean_text.txt` ve `readaloud.pdf` uretimi
-- Gemini TTS ve Edge TTS fallback'i
+- Gemini podcast WAV'i ve her TTS isinin sonunda ayri Edge TTS MP3 ciktisi
+- WAV ve MP3 dosyalari icin VLC uyumlu SRT altyazilari
+- Ses ciktilari icin altyazisi gomulu MP4 surumleri
 - Chunk bazli cache, atomik state ve kota sonrasi resume
 - Tamamlanan seslerden otomatik kismi podcast
 - `work/<job-id>` ve `output/<baslangic>-<bitis>` dizinleri
+- Yeni is, is gecmisi ve ciktilar icin sekmeli masaustu arayuzu
 
 ## Gereksinimler
 
@@ -36,6 +39,43 @@ Copy-Item .\.env.example .\.env
 Yeni `.env` dosyasina kendi API anahtarlarinizi yazin. `.env` Git tarafindan
 yok sayilir ve kesinlikle repoya eklenmemelidir.
 
+## Kurulum (macOS - yeni baslayanlar icin)
+
+Terminal komutu yazmadan kurulum yapmak icin:
+
+1. [Bu branch'in ZIP dosyasini indirin](https://github.com/yigito2cn/pdf-to-podcast/archive/refs/heads/feature/sentence-safe-hybrid-tts.zip)
+   ve ZIP dosyasina cift tiklayarak cikartin. Proje klasorunu Belgeler gibi
+   kolay bulacaginiz bir yere tasiyin.
+2. Klasor icindeki [Install_Mac.command](Install_Mac.command) dosyasina
+   cift tiklayin. macOS guvenlik uyarisi verirse dosyaya Control-tiklayin,
+   **Ac** secin ve onaylayin. Guvenlik ayarlarini kapatmayin.
+3. Acilan Terminal penceresindeki yonlendirmeleri izleyin. Ilk kez
+   Command Line Tools penceresi acilirsa **Install**'a basin ve bitmesini
+   bekleyin. Mac yonetici parolasi sorulursa yazarken karakterlerin
+   gorunmemesi normaldir.
+4. Kurulum araci Homebrew, Python 3.12, Tkinter, FFmpeg ve proje
+   kutuphanelerini otomatik kurar. Bu sirasinda internet baglantisi gereklidir;
+   pencereyi kapatmayin.
+5. Google AI Studio sayfasi acilinca Google hesabinizla giris yapin,
+   **Create API key** secin ve anahtari kopyalayin. Terminal penceresine
+   yapistirmayin. Terminal'e donup Enter'a bastiktan sonra GUI'deki
+   **Gemini API anahtari** alanina yapistirin. Groq anahtari istege baglidir;
+   ilk kullanimda bos birakabilirsiniz.
+6. GUI'de PDF'nizi, sayfa araligini ve cikti klasorunu secip **Isi Baslat**'a
+   basin. Google Drive kullanacaksaniz once
+   [Google Drive for desktop](https://www.google.com/drive/download/) uygulamasini
+   kurup hesabinizla giris yapin ve GUI'de Drive icindeki hedef klasoru secin.
+   Drive kullanmiyorsaniz herhangi bir yerel klasor secmeniz yeterlidir.
+7. Sonraki acilislar icin proje klasorundeki
+   [Start_Mac.command](Start_Mac.command) dosyasina cift tiklayin.
+
+API anahtari ve Google Drive oturumu hesap guvenligi nedeniyle kullanici
+tarafindan olusturulup girilmelidir. API anahtari GUI'de maskeli alana yazilir;
+Terminal'e, kaynak dosyalara veya `.env` dosyasina eklemek gerekmez.
+Kurulum veya baslatici hata verirse ekrandaki hata aciklamasini okuyun,
+README'deki **Testler** ve **Guvenlik** bolumlerine bakin ve
+`Install_Mac.command` dosyasini yeniden acin.
+
 PDF dosyanizi yerel `input` klasorune koyun:
 
 ```powershell
@@ -43,6 +83,19 @@ New-Item -ItemType Directory -Force .\input
 ```
 
 ## Kullanim
+
+Sekmeli arayuzu baslatmak:
+
+```powershell
+python .\podcast_gui.py
+```
+
+Arayuzden PDF ve sayfa araligini secip API anahtarlarini, hedef ses suresini,
+Turkce sesi ve bulut kopyalama ana klasorunu belirleyebilirsiniz. Islem
+tamamlandiktan sonra Ciktilar sekmesindeki Cloud klasorunu ac dugmesiyle
+kopyalanan klasoru acabilirsiniz. Is gecmisinden kayitli bir isi surdurebilir;
+tamamlanan temiz metni, Read Aloud PDF'yi ve podcast dosyalarini acabilirsiniz.
+API anahtarlari komut satirina veya proje dosyalarina yazilmaz.
 
 Tum pipeline'i calistirmak:
 
@@ -72,9 +125,19 @@ python .\podcast_from_pdf.py `
     --target-minutes 20
 ```
 
-Gemini kotasi dolarsa tamamlanan WAV dosyalari korunur ve Edge TTS denenir.
-Edge islemi de yarida kesilirse dogrulanmis MP3 parcalari kismi podcast olarak
-birlestirilir. Ayni komut yeniden calistirildiginda mevcut cache kullanilir.
+Gemini kotasi dolsa bile TTS asamasinin sonunda Edge TTS ayri bir
+`podcast_edge.mp3` olusturmayi dener. Edge TTS de yarida kesilirse dogrulanmis
+MP3 parcalari korunur; ayni komut yeniden calistirildiginda mevcut cache
+kullanilir. Edge TTS internet erisimi gerektirdiginden baglanti hatalarinda
+MP3 olusturulamayabilir; hata job durumuna ve islem gunlugune yazilir.
+
+`podcast.wav`, `podcast_edge.mp3` ve kismi ses dosyalarinin yaninda VLC'nin
+otomatik bulabilecegi ayni taban adli `.srt` altyazilari da olusturulur.
+Zamanlama ses sureleri ve algilanan konusma duraklarina gore ayarlanir;
+duraksiz bolumlerde hece agirlikli tahmin kullanildigindan kesin hizalama
+garantisi yoktur.
+Ses dosyalarinin `.mp4` surumleri siyah arka plan, ses ve secilebilir gomulu
+altyazi akisi icerir; VLC'de altyazi parcasini secerek goruntulenebilir.
 
 ## Ciktilar
 
@@ -84,6 +147,12 @@ Her is sayfa araligiyla adlandirilir:
 work/<job-id>/  # state, chunk ve cache dosyalari
 output/8-334/   # temiz metin, Read Aloud PDF ve podcast
 ```
+
+Pipeline tamamlandiginda bu cikti klasorundeki dosyalar, alt klasor yapisi
+korunarak `G:\Drive'ım\Podcasts\<cikti-klasoru>\` altina kopyalanir. Her
+kopyalama ayri bir klasor olusturur; ayni ad varsa sonuna numara eklenir.
+Desteklenen uzantilarla sinirli degildir; `.env` ve kimlik bilgisi dosyalari
+kopyalanmaz.
 
 Bu dizinler kullanici verisi ve uretilmis buyuk dosyalar icerdigi icin GitHub'a
 yuklenmez.

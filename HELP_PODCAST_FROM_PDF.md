@@ -8,7 +8,8 @@ Ana işlem sırası:
 PDF -> metin çıkarma -> mekanik ön temizlik
 -> Gemini metin temizliği -> gerekirse Groq fallback
 -> clean_text.txt -> Read Aloud PDF
--> Gemini TTS -> gerekirse Edge TTS fallback
+-> Gemini TTS ve her TTS işinin sonunda ayrı Edge TTS MP3
+-> podcast sesleri için VLC uyumlu SRT altyazıları
 -> final veya kısmi podcast
 ```
 
@@ -58,7 +59,8 @@ GROQ_API_KEY=groq_anahtariniz
 
 ```ini
 GEMINI_MODEL=gemini-3.7-flash
-GEMINI_TTS_MODEL=gemini-2.5-flash-preview-tts
+GEMINI_TTS_MODEL=gemini-3.1-flash-tts
+GEMINI_TTS_MODEL_CANDIDATES=gemini-2.5-flash-preview-tts,gemini-2.5-pro-preview-tts,gemini-3.1-flash-tts
 GEMINI_TTS_VOICE=Kore
 GROQ_TEXT_MODEL=qwen/qwen3.6-27b
 ```
@@ -247,17 +249,41 @@ output\<job_id>\
     clean_text.txt
     readaloud.pdf
     podcast.wav
+    podcast.mp4
     podcast_partial.wav
+    podcast_partial.mp4
     podcast_edge.mp3
+    podcast_edge.mp4
+    podcast_edge_partial.mp3
+    podcast_edge_partial.mp4
+    podcast.srt
+    podcast_partial.srt
+    podcast_edge.srt
+    podcast_edge_partial.srt
 ```
 
 Her dosya her job'da bulunmayabilir:
 
 - `clean_text.txt`: temizlenmiş veya güvenli fallback metni
 - `readaloud.pdf`: Microsoft Edge Read Aloud ile okunabilir metin tabanlı PDF
-- `podcast.wav`: tamamlanan Gemini TTS sesi
+- `podcast.wav`: Gemini TTS sesi veya kota durumunda Gemini ve Edge parçalarının birleşimi
+- `.mp4` dosyaları: Sesin siyah görüntü yüzeyli MP4 sürümü; varsa SRT altyazısı MP4 içine de eklenir
 - `podcast_partial.wav`: kota veya günlük hedef anında mevcut WAV parçalarının birleşimi
-- `podcast_edge.mp3`: Gemini TTS kullanılamadığında Edge TTS fallback çıktısı
+- `podcast_edge.mp3`: TTS aşamasının sonunda oluşturulmaya çalışılan ayrı Edge TTS çıktısı
+- `.srt` dosyaları: Yanındaki WAV/MP3 süresi ve algılanan konuşma duraklarına göre zamanlanmış altyazı. Durak bulunmayan yerlerde hece ağırlıklı tahmin kullanılır; bu yöntem forced alignment değildir ve zamanlama yine yaklaşık olabilir.
+
+Gemini kotası dolsa veya Gemini TTS başarıyla tamamlansa da Edge TTS çıktısı
+üretilmeye çalışılır. Edge TTS internet bağlantısı gerektirir; servis bağlantısı
+başarısız olursa hata job durumunda ve işlem günlüğünde görünür.
+VLC'de altyazının otomatik yüklenmesi için ses ve SRT dosyalarını aynı klasörde
+ve aynı taban adla tutun; örneğin `podcast_edge.mp3` ile `podcast_edge.srt`.
+
+Pipeline tamamlanınca çıktı klasöründeki tüm dosyalar, alt klasör yapısı
+korunarak `G:\Drive'ım\Podcasts\<çıktı-klasörü>\` altına kopyalanır. Her
+kopyalamada yeni klasör oluşturulur; aynı ad varsa sonuna sıra numarası eklenir.
+`.env` ve kimlik bilgisi dosyaları güvenlik için kopyalanmaz.
+GUI'de bu klasörü **Çıktılar > Cloud klasörünü aç** düğmesiyle açabilirsiniz;
+düğme kopyalama başarılı olduktan sonra etkinleşir.
 
 Ara dosyalar ve resume verileri:
 
@@ -322,6 +348,12 @@ python .\podcast_from_pdf.py `
 ```
 
 Edge TTS internet bağlantısı gerektirir fakat Gemini API kotasını kullanmaz.
+
+Gemini API kalan günlük kotayı ayrı bir sayaç olarak sunmaz. Bu nedenle
+pipeline ekstra test sesi üretmez; ilk eksik gerçek chunk'ı aday modellerle
+sırayla dener. 404 veya günlük kota hatası alan model o çalıştırmada atlanır.
+Başarılı ses saklanır ve seçilen model `.env` içindeki `GEMINI_TTS_MODEL`
+satırına yazılır. Bütün adaylar kullanılamazsa Edge TTS çalışır.
 
 ## 13. Yardım ve Test Komutları
 
