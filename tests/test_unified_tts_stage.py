@@ -4,10 +4,57 @@ from pathlib import Path
 from unittest.mock import patch
 
 from pipeline.job_state import JobState, JobStateStore
-from podcast_from_pdf import run_tts_stage
+from podcast_from_pdf import (
+    find_sentence_safe_tts_start,
+    run_tts_stage,
+)
 
 
 class UnifiedTtsStageTests(unittest.TestCase):
+    def test_resume_moves_back_when_previous_chunk_ends_mid_sentence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            chunk_directory = root / "chunks"
+            audio_directory = root / "audio"
+            chunk_directory.mkdir()
+            audio_directory.mkdir()
+            (chunk_directory / "tts_chunk_0001.txt").write_text(
+                "Cümlenin ilk bölümü,", encoding="utf-8"
+            )
+            (chunk_directory / "tts_chunk_0002.txt").write_text(
+                "devamı burada biter.", encoding="utf-8"
+            )
+            (audio_directory / "tts_chunk_0001.wav").touch()
+
+            start_chunk = find_sentence_safe_tts_start(
+                chunk_directory=chunk_directory,
+                audio_directory=audio_directory,
+            )
+
+            self.assertEqual(start_chunk, 1)
+
+    def test_resume_keeps_boundary_after_complete_sentence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            chunk_directory = root / "chunks"
+            audio_directory = root / "audio"
+            chunk_directory.mkdir()
+            audio_directory.mkdir()
+            (chunk_directory / "tts_chunk_0001.txt").write_text(
+                "İlk cümle tamamlandı.", encoding="utf-8"
+            )
+            (chunk_directory / "tts_chunk_0002.txt").write_text(
+                "Yeni cümle burada.", encoding="utf-8"
+            )
+            (audio_directory / "tts_chunk_0001.wav").touch()
+
+            start_chunk = find_sentence_safe_tts_start(
+                chunk_directory=chunk_directory,
+                audio_directory=audio_directory,
+            )
+
+            self.assertEqual(start_chunk, 2)
+
     def test_changed_clean_text_uses_hashed_chunk_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -122,17 +169,32 @@ class UnifiedTtsStageTests(unittest.TestCase):
             process_result = type("Result", (), {"returncode": 1})()
 
             def fake_edge(**kwargs):
+                kwargs["output_directory"].mkdir(parents=True, exist_ok=True)
+                (
+                    kwargs["output_directory"] / "tts_chunk_0001.mp3"
+                ).write_bytes(b"ID3" + b"\x00" * 200)
                 kwargs["final_file"].write_bytes(b"ID3" + b"\x00" * 200)
                 return {
                     "total_chunks": 1,
                     "source_total_chunks": 1,
                     "completed_chunks": 1,
+                    "all_chunks_completed": True,
                     "final_file": str(kwargs["final_file"]),
                 }
 
+            def fake_subprocess_run(command, **_kwargs):
+                if Path(command[1]).name == "merge_existing_tts_audio.py":
+                    output_audio = Path(
+                        command[command.index("--output-audio") + 1]
+                    )
+                    output_audio.parent.mkdir(parents=True, exist_ok=True)
+                    output_audio.write_bytes(b"RIFF" + b"\x00" * 100)
+                    return type("Result", (), {"returncode": 0})()
+                return process_result
+
             with patch(
                 "podcast_from_pdf.subprocess.run",
-                return_value=process_result,
+                side_effect=fake_subprocess_run,
             ), patch(
                 "podcast_from_pdf.generate_edge_tts",
                 side_effect=fake_edge,

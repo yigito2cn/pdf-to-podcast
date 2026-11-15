@@ -646,6 +646,101 @@ def resolve_output_directory(
     return output_directory
 
 
+def find_sentence_safe_tts_start(
+    *,
+    chunk_directory: Path,
+    audio_directory: Path,
+) -> int:
+    """Find the first missing Gemini chunk, backing up to a sentence boundary."""
+
+    text_files = sorted(
+        chunk_directory.glob("tts_chunk_*.txt"),
+        key=lambda path: int(path.stem.rsplit("_", 1)[-1]),
+    )
+    first_incomplete = 1
+    while first_incomplete <= len(text_files):
+        audio_file = audio_directory / (
+            f"tts_chunk_{first_incomplete:04d}.wav"
+        )
+        if not audio_file.is_file():
+            break
+        first_incomplete += 1
+
+    if first_incomplete > len(text_files):
+        return first_incomplete
+
+    safe_start = first_incomplete
+    sentence_end = re.compile(r"[.!?…]+[\"”’')\]]*\s*$")
+    while safe_start > 1:
+        previous_text = (
+            chunk_directory / f"tts_chunk_{safe_start - 1:04d}.txt"
+        ).read_text(encoding="utf-8-sig").strip()
+        if sentence_end.search(previous_text):
+            break
+        safe_start -= 1
+
+    return safe_start
+
+
+def merge_tts_provider_audio(
+    *,
+    chunk_directory: Path,
+    audio_directory: Path,
+    edge_audio_directory: Path,
+    edge_start_chunk: int | None,
+    output_directory: Path,
+    state: JobState,
+    state_store: JobStateStore,
+) -> bool:
+    """Merge available provider chunks into the job's final WAV and sidecars."""
+
+    has_gemini_audio = any(audio_directory.glob("tts_chunk_*.wav"))
+    has_edge_audio = (
+        edge_start_chunk is not None
+        and any(edge_audio_directory.glob("tts_chunk_*.mp3"))
+    )
+    if not has_gemini_audio and not has_edge_audio:
+        return False
+
+    final_audio = output_directory / "podcast.wav"
+    merged_text = output_directory / "podcast_merged.txt"
+    report_file = output_directory / "podcast_merged_report.json"
+    command = [
+        sys.executable,
+        str(PROJECT_DIR / "merge_existing_tts_audio.py"),
+        "--text-dir",
+        str(chunk_directory),
+        "--audio-dir",
+        str(audio_directory),
+        "--output-audio",
+        str(final_audio),
+        "--output-text",
+        str(merged_text),
+        "--report",
+        str(report_file),
+        "--silence-ms",
+        "700",
+    ]
+    if edge_start_chunk is not None:
+        edge_audio_directory.mkdir(parents=True, exist_ok=True)
+        command.extend(("--edge-audio-dir", str(edge_audio_directory)))
+        command.extend(("--edge-start-chunk", str(edge_start_chunk)))
+
+    completed = subprocess.run(command, check=False)
+    if completed.returncode != 0:
+        print(
+            "Uyarı: Sağlayıcı sesleri birleştirilemedi; "
+            f"merge_existing_tts_audio.py çıkış kodu {completed.returncode}."
+        )
+        return False
+
+    state.outputs["podcast"] = str(final_audio)
+    state.outputs["podcast_merged_text"] = str(merged_text)
+    state.outputs["podcast_merged_report"] = str(report_file)
+    state_store.save(state)
+    return True
+
+
 def run_tts_stage(
     *,
     clean_text_file: Path,
@@ -660,6 +755,7 @@ def run_tts_stage(
 ) -> int:
     chunk_directory = work_directory / "tts_chunks"
     audio_directory = work_directory / "tts_audio"
+    edge_audio_directory = work_directory / "edge_audio"
     manifest_file = work_directory / "tts_manifest.json"
     report_file = work_directory / "tts_generation_report.json"
     final_file = output_directory / "podcast.wav"
@@ -679,6 +775,7 @@ def run_tts_stage(
         source_suffix = calculate_file_sha256(clean_text_file)[:12]
         chunk_directory = work_directory / f"tts_chunks_{source_suffix}"
         audio_directory = work_directory / f"tts_audio_{source_suffix}"
+        edge_audio_directory = work_directory / f"edge_audio_{source_suffix}"
         manifest_file = work_directory / f"tts_manifest_{source_suffix}.json"
         report_file = (
             work_directory / f"tts_generation_report_{source_suffix}.json"
@@ -721,41 +818,54 @@ def run_tts_stage(
         completed.returncode != 0
         or current_state.status == "paused_quota"
     )
+    edge_start_chunk = None
     if should_try_edge:
+        candidate_start = find_sentence_safe_tts_start(
+            chunk_directory=chunk_directory,
+            audio_directory=audio_directory,
+        )
+        should_try_edge = candidate_start <= chunk_result["total_chunks"]
+        if should_try_edge:
+            edge_start_chunk = candidate_start
+
+    if should_try_edge and edge_start_chunk is not None:
         edge_final_file = output_directory / "podcast_edge.mp3"
         try:
             edge_result = generate_edge_tts(
                 input_directory=chunk_directory,
-                output_directory=work_directory / "edge_audio",
+                output_directory=edge_audio_directory,
                 final_file=edge_final_file,
                 voice=edge_voice,
                 limit=limit,
                 target_minutes=target_minutes,
                 words_per_minute=words_per_minute,
+                start_chunk=edge_start_chunk,
             )
             current_state = state_store.load()
             current_state.tts_chunks_total = edge_result[
                 "source_total_chunks"
             ]
-            current_state.tts_chunks_completed = edge_result[
-                "completed_chunks"
-            ]
-            current_state.outputs["podcast"] = str(edge_final_file)
-            state_store.checkpoint(
-                current_state,
-                status="completed",
-                stage="completed",
-                paused_at=None,
-                paused_provider=None,
-                resume_after=None,
-                last_error_type=None,
-                last_error_message=None,
+            current_state.tts_chunks_completed = (
+                edge_start_chunk - 1 + edge_result["completed_chunks"]
             )
+            if edge_result["all_chunks_completed"]:
+                state_store.checkpoint(
+                    current_state,
+                    status="completed",
+                    stage="completed",
+                    paused_at=None,
+                    paused_provider=None,
+                    resume_after=None,
+                    last_error_type=None,
+                    last_error_message=None,
+                )
+            else:
+                state_store.save(current_state)
         except Exception as edge_error:
             current_state = state_store.load()
             if isinstance(edge_error, EdgeTTSPartialError):
                 current_state.tts_chunks_completed = (
-                    edge_error.completed_chunks
+                    edge_start_chunk - 1 + edge_error.completed_chunks
                 )
                 current_state.outputs["partial_podcast_edge"] = str(
                     edge_error.partial_file
@@ -773,6 +883,20 @@ def run_tts_stage(
                     status="completed_text_only",
                     stage="completed_text_only",
                 )
+
+    merge_tts_provider_audio(
+        chunk_directory=chunk_directory,
+        audio_directory=audio_directory,
+        edge_audio_directory=edge_audio_directory,
+        edge_start_chunk=(
+            edge_start_chunk
+            if should_try_edge
+            else None
+        ),
+        output_directory=output_directory,
+        state=state_store.load(),
+        state_store=state_store,
+    )
     return completed.returncode
 
 
