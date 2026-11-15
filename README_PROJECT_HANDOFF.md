@@ -32,7 +32,8 @@ Tek komut şu akışı yürütür:
 ```text
 PDF extraction -> güvenli preclean -> Gemini -> Groq fallback
 -> clean_text.txt -> readaloud.pdf -> TTS chunk
--> Gemini WAV -> Edge TTS MP3 fallback -> final veya kısmi podcast
+-> Gemini WAV -> her TTS işinin sonunda ayrı Edge TTS MP3
+-> gerekirse Gemini ve Edge seslerinin birleşimi -> final veya kısmi podcast
 ```
 
 Yeni job kimliği PDF SHA-256, sayfa aralığı ve pipeline sürümünden deterministik üretilir. Mevcut eski isimli job klasörü bulunursa taşınmadan kullanılmaya devam edilir.
@@ -705,10 +706,11 @@ Düzeltilmesi veya teyit edilmesi gerekenler:
 
 ```text
 1. Gemini TTS
-2. Gemini kotası veya kimlik sorunu varsa ücretsiz TTS fallback
-3. Fallback de yoksa temiz PDF üret ve Edge Read Aloud'a hazırla
-4. Üretilmiş WAV'ları her durumda koru
-5. Yeterli ses süresi varsa kısmi podcast oluştur
+2. TTS aşamasının sonunda tüm seçili metin için ayrı Edge TTS MP3 üret
+3. Gemini kotası/hatası varsa Edge parçalarını podcast.wav fallback birleşiminde kullan
+4. Edge servisi de kullanılamazsa hatayı job state ve günlükte kaydet
+5. Üretilmiş WAV ve MP3 parçalarını her durumda koru
+6. Yeterli ses süresi varsa kısmi podcast oluştur
 ```
 
 ### Olası TTS fallback seçenekleri
@@ -1083,7 +1085,7 @@ Proje aşağıdaki koşullar gerçekleştiğinde ilk genel sürüme hazır sayı
 - Metin tamamlanmasa bile mevcut kaliteli sonuç korunuyor.
 - TTS chunk'ları kaynak metni eksiksiz temsil ediyor.
 - Gemini TTS mevcut WAV'ları atlayarak devam ediyor.
-- TTS kotası dolarsa iş duraklıyor veya fallback çalışıyor.
+- TTS kotasında Edge TTS ayrı MP3 çıktısı üretmeyi dener; başarısızlık job state'te görünür.
 - En azından temiz TXT ve Read Aloud PDF her işte üretiliyor.
 - 15-20 dakikalık günlük üretim modu çalışıyor.
 - Tüm durumlar `job_status.json` ve raporlarda görülebiliyor.

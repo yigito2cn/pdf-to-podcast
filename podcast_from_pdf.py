@@ -4,7 +4,12 @@ import re
 import shutil
 import subprocess
 import sys
+from copy_output_to_cloud import (
+    DEFAULT_DESTINATION,
+    copy_output_to_cloud,
+)
 from pathlib import Path
+
 
 import pymupdf
 
@@ -19,7 +24,8 @@ from pipeline.edge_tts_provider import (
     EdgeTTSPartialError,
     generate_edge_tts,
 )
-from pipeline.config import PRESERVE_API_KEYS_ENV
+from pipeline.mp4 import create_audio_mp4
+from pipeline.config import PRESERVE_API_KEYS_ENV, load_project_environment
 from pipeline.text_provider import clean_text_with_fallback
 from split_text_for_tts import prepare_tts_chunks
 from txt_to_readaloud_pdf import create_pdf
@@ -83,6 +89,13 @@ def parse_arguments() -> argparse.Namespace:
             "--stage text kullanılırken mevcut çalışma "
             "klasörünün yolu."
         ),
+    )
+
+    parser.add_argument(
+        "--cloud-output-dir",
+        type=Path,
+        default=DEFAULT_DESTINATION,
+        help="Üretilen dosyaların kopyalanacağı ana klasör.",
     )
 
     parser.add_argument(
@@ -589,15 +602,19 @@ def initialize_job(
 ) -> tuple[Path, Path, JobStateStore, JobState]:
     pdf_sha256 = calculate_file_sha256(pdf_file)
     job_id = create_job_id(pdf_sha256, start_page, end_page)
-    legacy_directory = WORK_ROOT / create_job_name(
+    job_name = create_job_name(
         pdf_file,
         start_page,
         end_page,
     )
+
+    legacy_directory = WORK_ROOT / job_name
+    readable_directory = WORK_ROOT / f"{job_name}_{job_id[:8]}"
+
     work_directory = (
         legacy_directory
         if legacy_directory.exists()
-        else WORK_ROOT / job_id
+        else readable_directory
     )
     state_store = JobStateStore(work_directory)
     state = state_store.load_or_create(
@@ -644,6 +661,65 @@ def resolve_output_directory(
                 shutil.copy2(legacy_file, target_file)
 
     return output_directory
+
+
+def copy_job_outputs_to_cloud(
+    *,
+    output_directory: Path,
+    cloud_output_directory: Path,
+    state_store: JobStateStore | None = None,
+) -> Path | None:
+    try:
+        copied_folder = copy_output_to_cloud(
+            source_dir=output_directory,
+            destination_dir=cloud_output_directory,
+        )
+    except (OSError, ValueError) as error:
+        print()
+        print("Bulut kopyalama hatası:")
+        print(error)
+        return None
+
+    if copied_folder is None:
+        return None
+
+    if state_store is not None:
+        try:
+            state = state_store.load()
+            state.outputs["cloud_output_directory"] = str(copied_folder)
+            state_store.save(state)
+        except (OSError, ValueError) as error:
+            print()
+            print("Bulut klasörü job durumuna kaydedilemedi:")
+            print(error)
+
+    print()
+    print(f"Dosyalar kopyalandı: {copied_folder}")
+    return copied_folder
+
+
+def create_audio_mp4_outputs(
+    *,
+    output_directory: Path,
+    state_store: JobStateStore,
+) -> list[Path]:
+    audio_files = sorted(
+        file
+        for file in output_directory.rglob("*")
+        if file.is_file() and file.suffix.lower() in {".mp3", ".wav"}
+    )
+    if not audio_files:
+        return []
+
+    state = state_store.load()
+    mp4_files = []
+    for audio_file in audio_files:
+        mp4_file = create_audio_mp4(audio_file)
+        state.outputs[f"{audio_file.stem}_mp4"] = str(mp4_file.resolve())
+        mp4_files.append(mp4_file)
+        print(f"MP4 oluşturuldu: {mp4_file}")
+    state_store.save(state)
+    return mp4_files
 
 
 def find_sentence_safe_tts_start(
@@ -735,6 +811,9 @@ def merge_tts_provider_audio(
         return False
 
     state.outputs["podcast"] = str(final_audio)
+    state.outputs["podcast_subtitle"] = str(
+        final_audio.with_suffix(".srt")
+    )
     state.outputs["podcast_merged_text"] = str(merged_text)
     state.outputs["podcast_merged_report"] = str(report_file)
     state_store.save(state)
@@ -814,75 +893,91 @@ def run_tts_stage(
 
     completed = subprocess.run(command, check=False)
     current_state = state_store.load()
-    should_try_edge = (
+    gemini_needs_fallback = (
         completed.returncode != 0
         or current_state.status == "paused_quota"
     )
     edge_start_chunk = None
-    if should_try_edge:
+    if gemini_needs_fallback:
         candidate_start = find_sentence_safe_tts_start(
             chunk_directory=chunk_directory,
             audio_directory=audio_directory,
         )
-        should_try_edge = candidate_start <= chunk_result["total_chunks"]
-        if should_try_edge:
+        if candidate_start <= chunk_result["total_chunks"]:
             edge_start_chunk = candidate_start
 
-    if should_try_edge and edge_start_chunk is not None:
-        edge_final_file = output_directory / "podcast_edge.mp3"
-        try:
-            edge_result = generate_edge_tts(
-                input_directory=chunk_directory,
-                output_directory=edge_audio_directory,
-                final_file=edge_final_file,
-                voice=edge_voice,
-                limit=limit,
-                target_minutes=target_minutes,
-                words_per_minute=words_per_minute,
-                start_chunk=edge_start_chunk,
+    edge_final_file = output_directory / "podcast_edge.mp3"
+    edge_failed = False
+    edge_completed_all = False
+    try:
+        edge_result = generate_edge_tts(
+            input_directory=chunk_directory,
+            output_directory=edge_audio_directory,
+            final_file=edge_final_file,
+            voice=edge_voice,
+            limit=limit,
+            target_minutes=target_minutes,
+            words_per_minute=words_per_minute,
+            start_chunk=1,
+        )
+        current_state = state_store.load()
+        current_state.outputs["podcast_edge"] = str(edge_final_file)
+        current_state.outputs["podcast_edge_subtitle"] = str(
+            edge_final_file.with_suffix(".srt")
+        )
+        edge_completed_all = edge_result["all_chunks_completed"]
+        if edge_result["all_chunks_completed"]:
+            state_store.checkpoint(
+                current_state,
+                status="completed",
+                stage="completed",
+                tts_chunks_total=edge_result["source_total_chunks"],
+                tts_chunks_completed=edge_result["source_total_chunks"],
+                paused_at=None,
+                paused_provider=None,
+                resume_after=None,
+                last_error_type=None,
+                last_error_message=None,
             )
-            current_state = state_store.load()
-            current_state.tts_chunks_total = edge_result[
-                "source_total_chunks"
-            ]
-            current_state.tts_chunks_completed = (
-                edge_start_chunk - 1 + edge_result["completed_chunks"]
+        else:
+            state_store.save(current_state)
+    except Exception as edge_error:
+        edge_failed = True
+        current_state = state_store.load()
+        if isinstance(edge_error, EdgeTTSPartialError):
+            current_state.outputs["partial_podcast_edge"] = str(
+                edge_error.partial_file
             )
-            if edge_result["all_chunks_completed"]:
-                state_store.checkpoint(
-                    current_state,
-                    status="completed",
-                    stage="completed",
-                    paused_at=None,
-                    paused_provider=None,
-                    resume_after=None,
-                    last_error_type=None,
-                    last_error_message=None,
-                )
-            else:
-                state_store.save(current_state)
-        except Exception as edge_error:
-            current_state = state_store.load()
-            if isinstance(edge_error, EdgeTTSPartialError):
-                current_state.tts_chunks_completed = (
-                    edge_start_chunk - 1 + edge_error.completed_chunks
-                )
-                current_state.outputs["partial_podcast_edge"] = str(
-                    edge_error.partial_file
-                )
-            current_state.last_error_message = (
-                "Gemini TTS kullanılamadı; Edge TTS de "
-                f"tamamlanamadı: {type(edge_error).__name__}: {edge_error}"
+            current_state.outputs["partial_podcast_edge_subtitle"] = str(
+                edge_error.partial_file.with_suffix(".srt")
             )
-            if current_state.status == "paused_quota":
-                state_store.save(current_state)
-            else:
-                current_state.last_error_type = "tts_unavailable"
-                state_store.checkpoint(
-                    current_state,
-                    status="completed_text_only",
-                    stage="completed_text_only",
-                )
+        previous_error = current_state.last_error_message
+        edge_error_message = (
+            f"Edge TTS MP3 oluşturulamadı: "
+            f"{type(edge_error).__name__}: {edge_error}"
+        )
+        current_state.last_error_message = (
+            f"{previous_error}; {edge_error_message}"
+            if previous_error
+            else edge_error_message
+        )
+        print(edge_error_message)
+        if current_state.status == "paused_quota":
+            state_store.save(current_state)
+        elif current_state.status == "completed" or completed.returncode == 0:
+            current_state.last_error_type = "edge_tts_unavailable"
+            state_store.checkpoint(
+                current_state,
+                status="edge_tts_failed",
+                stage="edge_tts",
+            )
+        else:
+            current_state.last_error_type = "tts_unavailable"
+            state_store.checkpoint(
+                current_state,
+                status="completed_text_only",
+                stage="completed_text_only",
+            )
 
     merge_tts_provider_audio(
         chunk_directory=chunk_directory,
@@ -890,17 +985,22 @@ def run_tts_stage(
         edge_audio_directory=edge_audio_directory,
         edge_start_chunk=(
             edge_start_chunk
-            if should_try_edge
+            if gemini_needs_fallback
             else None
         ),
         output_directory=output_directory,
         state=state_store.load(),
         state_store=state_store,
     )
+    if edge_failed:
+        return 1
+    if edge_completed_all:
+        return 0
     return completed.returncode
 
 
 def main() -> None:
+    load_project_environment(PROJECT_DIR / ".env")
     args = parse_arguments()
 
     if args.gemini_api_key:
@@ -949,7 +1049,7 @@ def main() -> None:
                 raise FileNotFoundError(
                     f"Temiz metin bulunamadı: {clean_text_file}"
                 )
-            run_tts_stage(
+            tts_return_code = run_tts_stage(
                 clean_text_file=clean_text_file,
                 work_directory=work_directory,
                 output_directory=output_directory,
@@ -960,6 +1060,20 @@ def main() -> None:
                 target_minutes=args.target_minutes,
                 words_per_minute=args.words_per_minute,
             )
+            create_audio_mp4_outputs(
+                output_directory=output_directory,
+                state_store=state_store,
+            )
+            copy_job_outputs_to_cloud(
+                output_directory=output_directory,
+                cloud_output_directory=args.cloud_output_dir,
+                state_store=state_store,
+            )
+            if tts_return_code != 0:
+                raise RuntimeError(
+                    "TTS aşaması tamamlanamadı; job_status.json ve "
+                    "işlem günlüğünü kontrol edin."
+                )
             return
 
         precleaned_text_file = (
@@ -992,6 +1106,15 @@ def main() -> None:
             state=state,
         )
 
+        create_audio_mp4_outputs(
+            output_directory=output_directory,
+            state_store=state_store,
+        )
+        copy_job_outputs_to_cloud(
+            output_directory=output_directory,
+            cloud_output_directory=args.cloud_output_dir,
+            state_store=state_store,
+        )
         return
 
     pdf_file = find_pdf(args.pdf)
@@ -1083,6 +1206,7 @@ def main() -> None:
         f"Çıktı klasörü: "
         f"{output_directory}"
     )
+
     print()
 
     _, precleaned_text_file = run_extraction_stage(
@@ -1118,7 +1242,7 @@ def main() -> None:
 
     state = state_store.load()
     if args.stage == "all" and state.status == "text_completed":
-        run_tts_stage(
+        tts_return_code = run_tts_stage(
             clean_text_file=clean_text_file,
             work_directory=work_directory,
             output_directory=output_directory,
@@ -1129,6 +1253,20 @@ def main() -> None:
             target_minutes=args.target_minutes,
             words_per_minute=args.words_per_minute,
         )
+        if tts_return_code != 0:
+            create_audio_mp4_outputs(
+                output_directory=output_directory,
+                state_store=state_store,
+            )
+            copy_job_outputs_to_cloud(
+                output_directory=output_directory,
+                cloud_output_directory=args.cloud_output_dir,
+                state_store=state_store,
+            )
+            raise RuntimeError(
+                "TTS aşaması tamamlanamadı; job_status.json ve "
+                "işlem günlüğünü kontrol edin."
+            )
 
     print()
     print("=" * 68)
@@ -1141,6 +1279,15 @@ def main() -> None:
     print(
         f"Çıktı klasörü: "
         f"{output_directory}"
+    )
+    create_audio_mp4_outputs(
+        output_directory=output_directory,
+        state_store=state_store,
+    )
+    copy_job_outputs_to_cloud(
+        output_directory=output_directory,
+        cloud_output_directory=args.cloud_output_dir,
+        state_store=state_store,
     )
 
 

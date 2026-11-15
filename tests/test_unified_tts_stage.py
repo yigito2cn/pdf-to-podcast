@@ -79,10 +79,23 @@ class UnifiedTtsStageTests(unittest.TestCase):
             store.save(state)
             process_result = type("Result", (), {"returncode": 0})()
 
+            def fake_edge(**kwargs):
+                kwargs["final_file"].write_bytes(b"ID3" + b"\x00" * 200)
+                return {
+                    "total_chunks": 1,
+                    "source_total_chunks": 1,
+                    "completed_chunks": 1,
+                    "all_chunks_completed": True,
+                    "final_file": str(kwargs["final_file"]),
+                }
+
             with patch(
                 "podcast_from_pdf.subprocess.run",
                 return_value=process_result,
-            ) as run_mock:
+            ) as run_mock, patch(
+                "podcast_from_pdf.generate_edge_tts",
+                side_effect=fake_edge,
+            ) as edge_mock:
                 run_tts_stage(
                     clean_text_file=clean_text,
                     work_directory=work_directory,
@@ -99,6 +112,7 @@ class UnifiedTtsStageTests(unittest.TestCase):
             input_directory = Path(command[command.index("--input-dir") + 1])
             self.assertRegex(input_directory.name, r"^tts_chunks_[0-9a-f]{12}$")
             self.assertTrue((input_directory / "tts_chunk_0001.txt").is_file())
+            self.assertEqual(edge_mock.call_args.kwargs["start_chunk"], 1)
 
     def test_tts_failure_keeps_text_and_marks_text_only(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -147,7 +161,7 @@ class UnifiedTtsStageTests(unittest.TestCase):
             self.assertIn("--job-dir", command)
             self.assertNotIn("GEMINI_API_KEY", " ".join(command))
 
-    def test_edge_fallback_completes_job_after_gemini_failure(self) -> None:
+    def test_edge_output_completes_job_after_gemini_failure(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             work_directory = root / "work"
@@ -210,8 +224,182 @@ class UnifiedTtsStageTests(unittest.TestCase):
             reloaded = store.load()
             self.assertEqual(reloaded.status, "completed")
             self.assertTrue(Path(reloaded.outputs["podcast"]).is_file())
+            self.assertTrue(
+                Path(reloaded.outputs["podcast_edge"]).is_file()
+            )
 
-    def test_target_minutes_is_forwarded_to_edge_fallback(self) -> None:
+    def test_edge_output_is_generated_after_gemini_success(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            work_directory = root / "work"
+            output_directory = root / "output"
+            work_directory.mkdir()
+            output_directory.mkdir()
+            clean_text = output_directory / "clean_text.txt"
+            clean_text.write_text("Türkçe metin. " * 50, encoding="utf-8")
+            store = JobStateStore(work_directory)
+            state = JobState(
+                job_id="job-1",
+                pdf_file="book.pdf",
+                pdf_sha256="abc123",
+                start_page=1,
+                end_page=1,
+                status="text_completed",
+            )
+            store.save(state)
+            process_result = type("Result", (), {"returncode": 0})()
+
+            def fake_edge(**kwargs):
+                kwargs["output_directory"].mkdir(parents=True, exist_ok=True)
+                (
+                    kwargs["output_directory"] / "tts_chunk_0001.mp3"
+                ).write_bytes(b"ID3" + b"\x00" * 200)
+                kwargs["final_file"].write_bytes(b"ID3" + b"\x00" * 200)
+                return {
+                    "total_chunks": 1,
+                    "source_total_chunks": 1,
+                    "completed_chunks": 1,
+                    "all_chunks_completed": True,
+                    "final_file": str(kwargs["final_file"]),
+                }
+
+            with patch(
+                "podcast_from_pdf.subprocess.run",
+                return_value=process_result,
+            ), patch(
+                "podcast_from_pdf.generate_edge_tts",
+                side_effect=fake_edge,
+            ) as edge_mock:
+                return_code = run_tts_stage(
+                    clean_text_file=clean_text,
+                    work_directory=work_directory,
+                    output_directory=output_directory,
+                    state_store=store,
+                    state=state,
+                )
+
+            self.assertEqual(edge_mock.call_args.kwargs["start_chunk"], 1)
+            reloaded = store.load()
+            self.assertEqual(reloaded.status, "completed")
+            self.assertTrue(
+                Path(reloaded.outputs["podcast_edge"]).is_file()
+            )
+
+    def test_edge_output_is_generated_after_gemini_quota(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            work_directory = root / "work"
+            output_directory = root / "output"
+            work_directory.mkdir()
+            output_directory.mkdir()
+            clean_text = output_directory / "clean_text.txt"
+            clean_text.write_text("Türkçe metin. " * 50, encoding="utf-8")
+            store = JobStateStore(work_directory)
+            state = JobState(
+                job_id="job-1",
+                pdf_file="book.pdf",
+                pdf_sha256="abc123",
+                start_page=1,
+                end_page=1,
+                status="text_completed",
+            )
+            store.save(state)
+            process_result = type("Result", (), {"returncode": 1})()
+
+            def pause_for_quota(command, **_kwargs):
+                if Path(command[1]).name == "batch_gemini_tts.py":
+                    store.checkpoint(
+                        state,
+                        status="paused_quota",
+                        stage="tts_generating",
+                        paused_provider="gemini_tts",
+                    )
+                    return process_result
+                return type("Result", (), {"returncode": 0})()
+
+            def fake_edge(**kwargs):
+                kwargs["output_directory"].mkdir(parents=True, exist_ok=True)
+                (
+                    kwargs["output_directory"] / "tts_chunk_0001.mp3"
+                ).write_bytes(b"ID3" + b"\x00" * 200)
+                kwargs["final_file"].write_bytes(b"ID3" + b"\x00" * 200)
+                return {
+                    "total_chunks": 1,
+                    "source_total_chunks": 1,
+                    "completed_chunks": 1,
+                    "all_chunks_completed": True,
+                    "final_file": str(kwargs["final_file"]),
+                }
+
+            with patch(
+                "podcast_from_pdf.subprocess.run",
+                side_effect=pause_for_quota,
+            ), patch(
+                "podcast_from_pdf.generate_edge_tts",
+                side_effect=fake_edge,
+            ) as edge_mock:
+                return_code = run_tts_stage(
+                    clean_text_file=clean_text,
+                    work_directory=work_directory,
+                    output_directory=output_directory,
+                    state_store=store,
+                    state=state,
+                )
+
+            self.assertEqual(edge_mock.call_args.kwargs["start_chunk"], 1)
+            self.assertEqual(return_code, 0)
+            reloaded = store.load()
+            self.assertEqual(reloaded.status, "completed")
+            self.assertTrue(
+                Path(reloaded.outputs["podcast_edge"]).is_file()
+            )
+
+    def test_edge_failure_is_recorded_after_gemini_completion(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            work_directory = root / "work"
+            output_directory = root / "output"
+            work_directory.mkdir()
+            output_directory.mkdir()
+            clean_text = output_directory / "clean_text.txt"
+            clean_text.write_text("Türkçe metin. " * 50, encoding="utf-8")
+            store = JobStateStore(work_directory)
+            state = JobState(
+                job_id="job-1",
+                pdf_file="book.pdf",
+                pdf_sha256="abc123",
+                start_page=1,
+                end_page=1,
+                status="text_completed",
+            )
+            store.save(state)
+            process_result = type("Result", (), {"returncode": 0})()
+
+            def complete_gemini(_command, **_kwargs):
+                store.checkpoint(state, status="completed", stage="completed")
+                return process_result
+
+            with patch(
+                "podcast_from_pdf.subprocess.run",
+                side_effect=complete_gemini,
+            ), patch(
+                "podcast_from_pdf.generate_edge_tts",
+                side_effect=RuntimeError("Edge unavailable"),
+            ):
+                return_code = run_tts_stage(
+                    clean_text_file=clean_text,
+                    work_directory=work_directory,
+                    output_directory=output_directory,
+                    state_store=store,
+                    state=state,
+                )
+
+            reloaded = store.load()
+            self.assertEqual(return_code, 1)
+            self.assertEqual(reloaded.status, "edge_tts_failed")
+            self.assertEqual(reloaded.last_error_type, "edge_tts_unavailable")
+
+    def test_target_minutes_is_forwarded_to_edge_output(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             work_directory = root / "work"
