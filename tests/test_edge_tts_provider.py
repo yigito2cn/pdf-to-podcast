@@ -105,6 +105,28 @@ class EdgeTtsProviderTests(unittest.TestCase):
                 ["tts_chunk_0001.txt"],
             )
 
+    def test_start_chunk_skips_previously_generated_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            input_directory = root / "chunks"
+            output_directory = root / "audio"
+            input_directory.mkdir()
+            for index in range(1, 4):
+                (input_directory / f"tts_chunk_{index:04d}.txt").write_text(
+                    f"Türkçe parça {index}", encoding="utf-8"
+                )
+
+            selected = select_text_files(
+                input_directory=input_directory,
+                output_directory=output_directory,
+                start_chunk=3,
+            )
+
+            self.assertEqual(
+                [path.name for path in selected],
+                ["tts_chunk_0003.txt"],
+            )
+
     def test_edge_chunks_resume_from_source_hash_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)

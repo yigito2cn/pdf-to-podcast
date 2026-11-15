@@ -36,8 +36,14 @@ def select_text_files(
     limit: int | None = None,
     target_minutes: float | None = None,
     words_per_minute: float = 150.0,
+    start_chunk: int = 1,
 ) -> list[Path]:
     text_files = sorted(input_directory.glob("tts_chunk_*.txt"))
+    text_files = [
+        text_file
+        for text_file in text_files
+        if int(text_file.stem.rsplit("_", 1)[-1]) >= start_chunk
+    ]
     if limit is not None:
         return text_files[:limit]
     if target_minutes is None:
@@ -210,18 +216,22 @@ def generate_edge_tts(
     limit: int | None = None,
     target_minutes: float | None = None,
     words_per_minute: float = 150.0,
+    start_chunk: int = 1,
     communicate_factory: Callable = edge_tts.Communicate,
     merger: Callable[[list[Path], Path], None] = merge_mp3_files,
 ) -> dict:
     source_total_chunks = len(
         list(input_directory.glob("tts_chunk_*.txt"))
     )
+    if start_chunk < 1:
+        raise ValueError("start_chunk en az 1 olmalıdır.")
     text_files = select_text_files(
         input_directory=input_directory,
         output_directory=output_directory,
         limit=limit,
         target_minutes=target_minutes,
         words_per_minute=words_per_minute,
+        start_chunk=start_chunk,
     )
     if not text_files:
         raise FileNotFoundError(
@@ -261,6 +271,9 @@ def generate_edge_tts(
         "total_chunks": len(text_files),
         "source_total_chunks": source_total_chunks,
         "completed_chunks": len(mp3_files),
-        "all_chunks_completed": len(text_files) == source_total_chunks,
+        "start_chunk": start_chunk,
+        "all_chunks_completed": (
+            len(text_files) == max(source_total_chunks - start_chunk + 1, 0)
+        ),
         "final_file": str(final_file),
     }
