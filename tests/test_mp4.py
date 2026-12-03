@@ -5,10 +5,43 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from pipeline.mp4 import create_audio_mp4
+from pipeline.mp4 import create_audio_mp3_from_mp4, create_audio_mp4
 
 
 class AudioMp4Tests(unittest.TestCase):
+    def test_mp3_is_extracted_from_mp4_audio_stream(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            video_file = root / "podcast.mp4"
+            video_file.write_bytes(b"mp4")
+
+            def fake_ffmpeg(
+                command,
+                *,
+                check,
+                capture_output,
+                text,
+            ):
+                self.assertFalse(check)
+                self.assertTrue(capture_output)
+                self.assertTrue(text)
+                Path(command[-1]).write_bytes(b"mp3")
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with patch(
+                "pipeline.mp4.subprocess.run",
+                side_effect=fake_ffmpeg,
+            ) as run_mock:
+                output_file = create_audio_mp3_from_mp4(video_file)
+
+            command = run_mock.call_args.args[0]
+            self.assertEqual(output_file, root / "podcast.mp3")
+            self.assertTrue(output_file.is_file())
+            self.assertEqual(output_file.read_bytes(), b"mp3")
+            self.assertIn("0:a:0", command)
+            self.assertIn("libmp3lame", command)
+            self.assertFalse((root / ".podcast.tmp.mp3").exists())
+
     def test_mp4_contains_audio_video_and_embedded_subtitle_streams(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)

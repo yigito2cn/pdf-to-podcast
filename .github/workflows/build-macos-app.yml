@@ -1,0 +1,36 @@
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "macos-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.architecture }} DMG
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            architecture: AppleSilicon
+          - runner: macos-26-intel
+            architecture: Intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python and Tkinter
+        run: brew install python@3.12 python-tk@3.12
+      - name: Build app and disk image
+        run: |
+          python_bin="$(brew --prefix python@3.12)/bin/python3.12"
+          PYTHON="$python_bin" bash packaging/macos/Build-Mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDFToPodcast-macOS-${{ matrix.architecture }}
+          path: packaging/macos/dist/PDFToPodcast-macOS-${{ matrix.architecture }}.dmg
+          if-no-files-found: error

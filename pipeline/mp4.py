@@ -104,3 +104,54 @@ def create_audio_mp4(
         temporary_file.unlink(missing_ok=True)
 
     return output_file
+
+
+def create_audio_mp3_from_mp4(
+    video_file: Path,
+    output_file: Path | None = None,
+) -> Path:
+    if not video_file.is_file():
+        raise FileNotFoundError(f"MP4 bulunamadı: {video_file}")
+    if video_file.suffix.lower() != ".mp4":
+        raise ValueError(f"MP3'e aktarılamayan biçim: {video_file}")
+
+    output_file = output_file or video_file.with_suffix(".mp3")
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    temporary_file = output_file.with_name(
+        f".{output_file.stem}.tmp{output_file.suffix}"
+    )
+    command = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(video_file),
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-codec:a",
+        "libmp3lame",
+        "-q:a",
+        "2",
+        str(temporary_file),
+    ]
+
+    try:
+        completed = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"MP3 oluşturulamadı ({video_file.name}): "
+                f"{completed.stderr.strip()}"
+            )
+        temporary_file.replace(output_file)
+    finally:
+        temporary_file.unlink(missing_ok=True)
+
+    return output_file

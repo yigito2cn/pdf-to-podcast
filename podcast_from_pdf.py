@@ -13,6 +13,11 @@ from pathlib import Path
 
 import pymupdf
 
+from pipeline.app_paths import (
+    get_data_directory,
+    get_project_directory,
+    pipeline_script_command,
+)
 from pipeline.job_state import (
     JobState,
     JobStateStore,
@@ -24,16 +29,17 @@ from pipeline.edge_tts_provider import (
     EdgeTTSPartialError,
     generate_edge_tts,
 )
-from pipeline.mp4 import create_audio_mp4
+from pipeline.mp4 import create_audio_mp3_from_mp4, create_audio_mp4
 from pipeline.config import PRESERVE_API_KEYS_ENV, load_project_environment
 from pipeline.text_provider import clean_text_with_fallback
 from split_text_for_tts import prepare_tts_chunks
 from txt_to_readaloud_pdf import create_pdf
 
 
-PROJECT_DIR = Path(__file__).resolve().parent
-WORK_ROOT = PROJECT_DIR / "work"
-OUTPUT_ROOT = PROJECT_DIR / "output"
+PROJECT_DIR = get_project_directory()
+DATA_DIRECTORY = get_data_directory()
+WORK_ROOT = DATA_DIRECTORY / "work"
+OUTPUT_ROOT = DATA_DIRECTORY / "output"
 
 
 
@@ -718,6 +724,11 @@ def create_audio_mp4_outputs(
         state.outputs[f"{audio_file.stem}_mp4"] = str(mp4_file.resolve())
         mp4_files.append(mp4_file)
         print(f"MP4 oluşturuldu: {mp4_file}")
+    podcast_mp4 = output_directory / "podcast.mp4"
+    if podcast_mp4.is_file():
+        podcast_mp3 = create_audio_mp3_from_mp4(podcast_mp4)
+        state.outputs["podcast_mp3"] = str(podcast_mp3.resolve())
+        print(f"MP3 oluşturuldu: {podcast_mp3}")
     state_store.save(state)
     return mp4_files
 
@@ -781,22 +792,23 @@ def merge_tts_provider_audio(
     final_audio = output_directory / "podcast.wav"
     merged_text = output_directory / "podcast_merged.txt"
     report_file = output_directory / "podcast_merged_report.json"
-    command = [
-        sys.executable,
-        str(PROJECT_DIR / "merge_existing_tts_audio.py"),
-        "--text-dir",
-        str(chunk_directory),
-        "--audio-dir",
-        str(audio_directory),
-        "--output-audio",
-        str(final_audio),
-        "--output-text",
-        str(merged_text),
-        "--report",
-        str(report_file),
-        "--silence-ms",
-        "700",
-    ]
+    command = pipeline_script_command(
+        "merge_existing_tts_audio",
+        (
+            "--text-dir",
+            str(chunk_directory),
+            "--audio-dir",
+            str(audio_directory),
+            "--output-audio",
+            str(final_audio),
+            "--output-text",
+            str(merged_text),
+            "--report",
+            str(report_file),
+            "--silence-ms",
+            "700",
+        ),
+    )
     if edge_start_chunk is not None:
         edge_audio_directory.mkdir(parents=True, exist_ok=True)
         command.extend(("--edge-audio-dir", str(edge_audio_directory)))
@@ -871,20 +883,21 @@ def run_tts_stage(
         stage="tts_chunked",
     )
 
-    command = [
-        sys.executable,
-        str(PROJECT_DIR / "batch_gemini_tts.py"),
-        "--input-dir",
-        str(chunk_directory),
-        "--output-dir",
-        str(audio_directory),
-        "--final-file",
-        str(final_file),
-        "--report-file",
-        str(report_file),
-        "--job-dir",
-        str(work_directory),
-    ]
+    command = pipeline_script_command(
+        "batch_gemini_tts",
+        (
+            "--input-dir",
+            str(chunk_directory),
+            "--output-dir",
+            str(audio_directory),
+            "--final-file",
+            str(final_file),
+            "--report-file",
+            str(report_file),
+            "--job-dir",
+            str(work_directory),
+        ),
+    )
     if limit is not None:
         command.extend(("--limit", str(limit)))
     if target_minutes is not None:

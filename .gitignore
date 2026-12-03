@@ -4,6 +4,13 @@
 !.env.example
 .venv/
 venv/
+.build-venv/
+packaging/windows/build/
+packaging/windows/dist/
+packaging/windows/installer/
+packaging/macos/.build-venv/
+packaging/macos/build/
+packaging/macos/dist/
 
 # Python caches and tooling
 __pycache__/
