@@ -14,6 +14,7 @@ kota durumunda kaldigi yerden devam edebilen Python pipeline'i.
 - Gemini podcast WAV'i ve her TTS isinin sonunda ayri Edge TTS MP3 ciktisi
 - WAV ve MP3 dosyalari icin VLC uyumlu SRT altyazilari
 - Ses ciktilari icin altyazisi gomulu MP4 surumleri
+- `podcast.mp4` sesinden son asamada `podcast.mp3` olusturma
 - Chunk bazli cache, atomik state ve kota sonrasi resume
 - Tamamlanan seslerden otomatik kismi podcast
 - `work/<job-id>` ve `output/<baslangic>-<bitis>` dizinleri
@@ -27,6 +28,40 @@ kota durumunda kaldigi yerden devam edebilen Python pipeline'i.
 - Opsiyonel Groq API anahtari
 
 ## Kurulum
+
+### Windows (kurulum dosyasi)
+
+Windows kullanicilari icin `PDFToPodcastSetup.exe` normal bir kurulum
+sihirbazi sunar. Kurulumda zorunlu Gemini API anahtari ve istege bagli Groq
+API anahtari istenir; anahtarlar kullanici hesabina ozel Windows sifrelemesiyle
+saklanir. Python veya paketleri ayri kurmak gerekmez. FFmpeg yoksa kurulum
+Windows Paket Yoneticisi ile otomatik kurar. Kurulum bitince Masaustu veya
+Baslat menusundeki PDF to Podcast kisayolunu acin.
+
+Kurulum dosyasini indirin:
+[PDFToPodcastSetup.exe (GitHub Releases)](https://github.com/yigito2cn/pdf-to-podcast/releases/latest)
+Ilk calistirmada Windows SmartScreen yayinlayici dogrulamasi olmadigini
+bildirebilir; bu uygulama icin yayinci sertifikasi henuz kullanilmiyor.
+
+### macOS (uygulama paketi)
+
+GitHub Actions'taki **Build macOS app** workflow'unun artifacts bolumunden
+Mac'inizin islemcisine uygun DMG'yi indirin: Apple Silicon (M serisi) veya
+Intel. DMG'yi acin ve **PDF to Podcast.app** simgesini **Applications**
+kisayoluna surukleyin. Ardindan Applications klasorunden uygulamayi acin.
+Ilk acilista imzasiz uygulama uyarisinda Control-tiklayip **Open** secmeniz
+gerekebilir.
+
+Ses ve MP4 uretimi icin FFmpeg gerekir. Homebrew kuruluysa Terminal'de
+`brew install ffmpeg` komutunu bir kez calistirin. Gemini anahtari uygulamada
+girilir ve macOS Keychain'de saklanir; Groq anahtari istege baglidir ve
+anahtar olusturma sayfasina uygulama icinden ulasilabilir. **Hakkinda &
+Destek** sekmesinde copyright ve sorun bildirmek icin e-posta adresi bulunur. DMG
+imzali/notarize edilmis degildir; Apple gelistirici sertifikasi olmadigi icin
+macOS ilk acilista guvenlik uyarisi gosterebilir. Kaynaktan kurulum adimlari
+asagidadir.
+
+### Kaynaktan gelistirme kurulumu
 
 ```powershell
 python -m venv .venv
@@ -75,6 +110,15 @@ Terminal'e, kaynak dosyalara veya `.env` dosyasina eklemek gerekmez.
 Kurulum veya baslatici hata verirse ekrandaki hata aciklamasini okuyun,
 README'deki **Testler** ve **Guvenlik** bolumlerine bakin ve
 `Install_Mac.command` dosyasini yeniden acin.
+
+Windows kurulum dosyasini gelistirici olarak olusturmak icin
+[Windows paketleme kilavuzuna](packaging/windows/README.md) bakin.
+macOS DMG dosyalarini olusturmak icin
+[macOS paketleme kilavuzuna](packaging/macos/README.md) bakin.
+
+Sorular, hata bildirimleri ve destek icin
+[yigit.ozcan1992@outlook.com](mailto:yigit.ozcan1992@outlook.com) adresine
+e-posta gonderebilirsiniz.
 
 PDF dosyanizi yerel `input` klasorune koyun:
 

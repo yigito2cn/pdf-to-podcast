@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -18,14 +19,27 @@ from typing import Any
 from dotenv import dotenv_values
 
 from copy_output_to_cloud import DEFAULT_DESTINATION
+from pipeline.app_paths import (
+    get_data_directory,
+    get_project_directory,
+    pipeline_script_command,
+)
+from pipeline.credentials import API_KEYS as CREDENTIAL_API_KEYS
+from pipeline.credentials import store_api_keys
 
 
-PROJECT_DIR = Path(__file__).resolve().parent
-WORK_ROOT = PROJECT_DIR / "work"
-OUTPUT_ROOT = PROJECT_DIR / "output"
+PROJECT_DIR = get_project_directory()
+DATA_DIRECTORY = get_data_directory()
+WORK_ROOT = DATA_DIRECTORY / "work"
+OUTPUT_ROOT = DATA_DIRECTORY / "output"
 API_KEYS = ("GEMINI_API_KEY", "GROQ_API_KEY")
 PRESERVE_API_KEYS_ENV = "PDF_TO_PODCAST_PRESERVE_API_KEYS"
 DEFAULT_EDGE_VOICE = "tr-TR-EmelNeural"
+GEMINI_API_KEY_URL = "https://aistudio.google.com/apikey"
+GROQ_API_KEY_URL = "https://console.groq.com/keys"
+GITHUB_REPOSITORY_URL = "https://github.com/yigito2cn/pdf-to-podcast"
+SUPPORT_EMAIL = "yigit.ozcan1992@outlook.com"
+COPYRIGHT_NOTICE = "Copyright (C) 2026 Yigit Ozcan"
 STATUS_LABELS = {
     "created": "Oluşturuldu",
     "precleaned": "Metin çıkarıldı",
@@ -114,6 +128,35 @@ def parse_target_minutes(value: str) -> float | None:
     return target_minutes
 
 
+def existing_output_files(
+    output_directory: Path,
+    outputs: dict[str, Any],
+) -> list[Path]:
+    candidates = [
+        output_directory / "clean_text.txt",
+        output_directory / "readaloud.pdf",
+        output_directory / "podcast.wav",
+        output_directory / "podcast.mp4",
+        output_directory / "podcast.srt",
+        output_directory / "podcast_partial.wav",
+        output_directory / "podcast_partial.mp4",
+        output_directory / "podcast_partial.srt",
+        output_directory / "podcast_edge.mp3",
+        output_directory / "podcast_edge.mp4",
+        output_directory / "podcast_edge.srt",
+        output_directory / "podcast_edge_partial.mp3",
+        output_directory / "podcast_edge_partial.mp4",
+        output_directory / "podcast_edge_partial.srt",
+    ]
+    candidates.extend(
+        path
+        for path in sorted(output_directory.rglob("*"))
+        if path.is_file() and path.suffix.casefold() == ".mp3"
+    )
+    candidates.extend(Path(str(value)) for value in outputs.values() if value)
+    return list(dict.fromkeys(path for path in candidates if path.is_file()))
+
+
 def open_with_default_application(path: Path) -> None:
     if os.name == "nt":
         os.startfile(str(path))  # type: ignore[attr-defined]
@@ -163,13 +206,16 @@ class PodcastApp:
         self.new_tab = ttk.Frame(self.notebook, padding=12)
         self.history_tab = ttk.Frame(self.notebook, padding=12)
         self.outputs_tab = ttk.Frame(self.notebook, padding=12)
+        self.about_tab = ttk.Frame(self.notebook, padding=12)
         self.notebook.add(self.new_tab, text="Yeni İş")
         self.notebook.add(self.history_tab, text="Geçmiş ve Devam")
         self.notebook.add(self.outputs_tab, text="Çıktılar")
+        self.notebook.add(self.about_tab, text="Hakkında & Destek")
 
         self._create_new_job_tab()
         self._create_history_tab()
         self._create_outputs_tab()
+        self._create_about_tab()
 
     def _create_new_job_tab(self) -> None:
         tab = self.new_tab
@@ -206,21 +252,33 @@ class PodcastApp:
         ttk.Label(tab, text="Gemini API anahtarı").grid(
             row=3, column=0, sticky="w", padx=(0, 10), pady=5
         )
-        self.gemini_key = tk.StringVar()
+        self.gemini_key = tk.StringVar(
+            value=os.environ.get("GEMINI_API_KEY", "")
+        )
         ttk.Entry(tab, textvariable=self.gemini_key, show="*").grid(
             row=3, column=1, sticky="ew", pady=5
         )
+        ttk.Button(
+            tab,
+            text="Oluştur",
+            command=self._open_gemini_api_key_page,
+        ).grid(row=3, column=2, padx=(8, 0), pady=5)
 
         ttk.Label(tab, text="Groq API anahtarı (isteğe bağlı)").grid(
             row=4, column=0, sticky="w", padx=(0, 10), pady=5
         )
-        self.groq_key = tk.StringVar()
+        self.groq_key = tk.StringVar(value=os.environ.get("GROQ_API_KEY", ""))
         ttk.Entry(tab, textvariable=self.groq_key, show="*").grid(
             row=4, column=1, sticky="ew", pady=5
         )
+        ttk.Button(
+            tab,
+            text="Oluştur",
+            command=self._open_groq_api_key_page,
+        ).grid(row=4, column=2, padx=(8, 0), pady=5)
         ttk.Label(
             tab,
-            text="Boş bırakılan anahtarlar .env dosyasından okunur.",
+            text="Groq anahtarı isteğe bağlıdır; oluşturma bağlantısı yanındadır.",
         ).grid(row=5, column=1, sticky="w", pady=(0, 5))
 
         ttk.Label(tab, text="Hedef ses süresi (dakika)").grid(
@@ -381,6 +439,57 @@ class PodcastApp:
         )
         self.open_cloud_button.pack(side="left", padx=(8, 0))
 
+    def _create_about_tab(self) -> None:
+        tab = self.about_tab
+        ttk.Label(
+            tab,
+            text="PDF to Podcast",
+            font=("TkDefaultFont", 16, "bold"),
+        ).grid(row=0, column=0, sticky="w", pady=(8, 16))
+        ttk.Label(tab, text=COPYRIGHT_NOTICE).grid(
+            row=1, column=0, sticky="w", pady=4
+        )
+        ttk.Label(
+            tab,
+            text=(
+                "Bir sorunla karşılaşırsanız veya destek gerekiyorsa "
+                "e-posta gönderebilirsiniz:"
+            ),
+            wraplength=800,
+        ).grid(row=2, column=0, sticky="w", pady=(18, 4))
+        ttk.Label(tab, text=SUPPORT_EMAIL).grid(
+            row=3, column=0, sticky="w", pady=4
+        )
+        actions = ttk.Frame(tab)
+        actions.grid(row=4, column=0, sticky="w", pady=(8, 0))
+        ttk.Button(
+            actions,
+            text="E-posta gönder",
+            command=self._open_support_email,
+        ).pack(side="left")
+        ttk.Button(
+            actions,
+            text="GitHub deposunu aç",
+            command=lambda: self._open_external_link(GITHUB_REPOSITORY_URL),
+        ).pack(side="left", padx=(8, 0))
+
+    def _open_external_link(self, url: str) -> None:
+        if not webbrowser.open(url):
+            messagebox.showerror(
+                "Bağlantı açılamadı",
+                "Sistemde bağlantıyı açacak bir uygulama bulunamadı.",
+                parent=self.root,
+            )
+
+    def _open_support_email(self) -> None:
+        self._open_external_link(f"mailto:{SUPPORT_EMAIL}")
+
+    def _open_gemini_api_key_page(self) -> None:
+        self._open_external_link(GEMINI_API_KEY_URL)
+
+    def _open_groq_api_key_page(self) -> None:
+        self._open_external_link(GROQ_API_KEY_URL)
+
     def _browse_pdf(self) -> None:
         path = filedialog.askopenfilename(
             title="Podcast'e dönüştürülecek PDF'yi seçin",
@@ -417,8 +526,21 @@ class PodcastApp:
         self.log.configure(state="disabled")
 
     def _build_environment(self) -> dict[str, str]:
+        if getattr(sys, "frozen", False) and sys.platform == "darwin":
+            missing_media_tools = [
+                tool
+                for tool in ("ffmpeg", "ffprobe")
+                if shutil.which(tool) is None
+            ]
+            if missing_media_tools:
+                raise RuntimeError(
+                    "FFmpeg bulunamadı. Terminal'de "
+                    "`brew install ffmpeg` komutunu çalıştırıp uygulamayı "
+                    "yeniden açın."
+                )
         environment = os.environ.copy()
         environment["PYTHONUNBUFFERED"] = "1"
+        environment["PYTHONIOENCODING"] = "utf-8"
         project_values = dotenv_values(PROJECT_DIR / ".env")
         user_values = {
             "GEMINI_API_KEY": self.gemini_key.get().strip(),
@@ -443,6 +565,14 @@ class PodcastApp:
             value = environment.get(key) or project_values.get(key)
             if value:
                 self.secret_values.append(str(value))
+        if getattr(sys, "frozen", False):
+            credential_values = {
+                key: environment.get(key)
+                or str(project_values.get(key) or "")
+                for key in CREDENTIAL_API_KEYS
+            }
+            if credential_values["GEMINI_API_KEY"]:
+                store_api_keys(credential_values)
         return environment
 
     def _build_new_job_command(self) -> list[str]:
@@ -454,19 +584,19 @@ class PodcastApp:
         if start_page < 1 or end_page < start_page:
             raise ValueError("Sayfa aralığını kontrol edin.")
 
-        command = [
-            sys.executable,
-            "-u",
-            str(PROJECT_DIR / "podcast_from_pdf.py"),
-            "--pdf",
-            str(pdf_file.resolve()),
-            "--start-page",
-            str(start_page),
-            "--end-page",
-            str(end_page),
-            "--edge-voice",
-            self.voice.get().strip() or DEFAULT_EDGE_VOICE,
-        ]
+        command = pipeline_script_command(
+            "podcast_from_pdf",
+            (
+                "--pdf",
+                str(pdf_file.resolve()),
+                "--start-page",
+                str(start_page),
+                "--end-page",
+                str(end_page),
+                "--edge-voice",
+                self.voice.get().strip() or DEFAULT_EDGE_VOICE,
+            ),
+        )
         command.extend(
             self._cloud_output_arguments(
                 self.cloud_output_directory.get()
@@ -515,7 +645,7 @@ class PodcastApp:
         try:
             process = subprocess.Popen(
                 command,
-                cwd=PROJECT_DIR,
+                cwd=DATA_DIRECTORY,
                 env=environment,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -610,11 +740,7 @@ class PodcastApp:
         record = self.records_by_item[selection[0]]
         state = record.state
         pdf_file = Path(str(state["pdf_file"]))
-        command = [
-            sys.executable,
-            "-u",
-            str(PROJECT_DIR / "podcast_from_pdf.py"),
-        ]
+        command = pipeline_script_command("podcast_from_pdf")
         clean_text_file = record.output_directory / "clean_text.txt"
         stage = str(state.get("stage", ""))
         status = str(state.get("status", ""))
@@ -856,29 +982,10 @@ class PodcastApp:
             else None
         )
         self._set_cloud_directory(cloud_directory)
-        candidates = [
-            output_directory / "clean_text.txt",
-            output_directory / "readaloud.pdf",
-            output_directory / "podcast.wav",
-            output_directory / "podcast.mp4",
-            output_directory / "podcast.srt",
-            output_directory / "podcast_partial.wav",
-            output_directory / "podcast_partial.mp4",
-            output_directory / "podcast_partial.srt",
-            output_directory / "podcast_edge.mp3",
-            output_directory / "podcast_edge.mp4",
-            output_directory / "podcast_edge.srt",
-            output_directory / "podcast_edge_partial.mp3",
-            output_directory / "podcast_edge_partial.mp4",
-            output_directory / "podcast_edge_partial.srt",
-        ]
-        if isinstance(outputs, dict):
-            candidates.extend(
-                Path(str(value))
-                for value in outputs.values()
-                if value
-            )
-        self.output_files = list(dict.fromkeys(path for path in candidates if path.is_file()))
+        self.output_files = existing_output_files(
+            output_directory,
+            outputs if isinstance(outputs, dict) else {},
+        )
 
         if not self.output_files:
             ttk.Label(
