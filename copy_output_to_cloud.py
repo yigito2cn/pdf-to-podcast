@@ -43,6 +43,9 @@ def _is_sensitive_file(file: Path) -> bool:
 def copy_output_to_cloud(
     source_dir: Path,
     destination_dir: Path,
+    *,
+    target_relative_path: Path | None = None,
+    file_prefix: str | None = None,
 ) -> Path | None:
     if not source_dir.exists():
         raise FileNotFoundError(
@@ -68,7 +71,14 @@ def copy_output_to_cloud(
     files = sorted(
         file
         for file in source_dir.rglob("*")
-        if file.is_file() and not _is_sensitive_file(file)
+        if (
+            file.is_file()
+            and not _is_sensitive_file(file)
+            and (
+                file_prefix is None
+                or file.name.startswith(f"{file_prefix}_")
+            )
+        )
     )
     if not files:
         print("Kopyalanacak dosya bulunamadı.")
@@ -79,14 +89,21 @@ def copy_output_to_cloud(
         exist_ok=True,
     )
 
-    folder_name = source_dir.name or "podcast_output"
-    target_directory = destination_dir / folder_name
-    counter = 1
-    while target_directory.exists():
-        target_directory = destination_dir / f"{folder_name}_{counter}"
-        counter += 1
+    if target_relative_path is None:
+        folder_name = source_dir.name or "podcast_output"
+        target_directory = destination_dir / folder_name
+        counter = 1
+        while target_directory.exists():
+            target_directory = destination_dir / f"{folder_name}_{counter}"
+            counter += 1
+    else:
+        if target_relative_path.is_absolute() or any(
+            part in {".", ".."} for part in target_relative_path.parts
+        ):
+            raise ValueError("Bulut hedef yolu göreli ve güvenli olmalıdır.")
+        target_directory = destination_dir / target_relative_path
 
-    target_directory.mkdir()
+    target_directory.mkdir(parents=True, exist_ok=True)
     for file in files:
         target = target_directory / file.relative_to(source_dir)
         target.parent.mkdir(parents=True, exist_ok=True)

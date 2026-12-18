@@ -199,12 +199,16 @@ output/insan_olmak/insan_olmak_9-15_gemini_edge.wav  # hibrit ses varsa
 Eski islerde durum dosyasinda kayitli temiz metin korunur ve devam icin yeni
 ada kopyalanir; eski dosyalar silinmez. Ayni ada ve sayfa araligina sahip
 farkli PDF'lerin ciktilari carpisirsa is durdurulur; PDF'ye farkli ad verin.
-Pipeline tamamlandiginda kitap cikti
-klasorundeki dosyalar (ayni kitabin diger sayfa araliklari dahil), alt klasor yapisi
-korunarak `G:\Drive'ım\Podcasts\<cikti-klasoru>\` altina kopyalanir. Her
-kopyalama ayri bir klasor olusturur; ayni ad varsa sonuna numara eklenir.
-Desteklenen uzantilarla sinirli degildir; `.env` ve kimlik bilgisi dosyalari
-kopyalanmaz.
+Bulut kopyasi secilen ana klasorun altinda kitap klasoru ve onun altinda sayfa
+araligi klasoru olusturur. Ornegin:
+
+```text
+G:\Drive'ım\Podcasts\Insan olmak\insan-olmak-engin-gectan\52-56\
+```
+
+Yalnizca o PDF ve sayfa araligina ait dosyalar kopyalanir. Ayni aralik yeniden
+kopyalanirsa mevcut hedef klasor kullanilir; baska araliklar ayni kitap
+klasorunde ayri kalir. `.env` ve kimlik bilgisi dosyalari kopyalanmaz.
 
 Bu dizinler kullanici verisi ve uretilmis buyuk dosyalar icerdigi icin GitHub'a
 yuklenmez.

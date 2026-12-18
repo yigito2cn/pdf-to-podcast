@@ -691,9 +691,25 @@ def copy_job_outputs_to_cloud(
     state_store: JobStateStore | None = None,
 ) -> Path | None:
     try:
+        copy_options = {}
+        if state_store is not None:
+            state = state_store.load()
+            prefix = output_prefix(
+                state.pdf_file,
+                state.start_page,
+                state.end_page,
+            )
+            copy_options = {
+                "target_relative_path": (
+                    Path(book_name(state.pdf_file))
+                    / f"{state.start_page}-{state.end_page}"
+                ),
+                "file_prefix": prefix,
+            }
         copied_folder = copy_output_to_cloud(
             source_dir=output_directory,
             destination_dir=cloud_output_directory,
+            **copy_options,
         )
     except (OSError, ValueError) as error:
         print()

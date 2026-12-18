@@ -171,6 +171,36 @@ class TextProviderTests(unittest.TestCase):
                 "Birinci.\n\nİkinci.",
             )
 
+    def test_incomplete_chunk_list_preserves_entire_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            work_directory = Path(temporary_directory)
+            input_file = work_directory / "precleaned.txt"
+            output_file = work_directory / "clean.txt"
+            input_file.write_text("Birinci.\n\nİkinci.", encoding="utf-8")
+            source_directory = work_directory / "gemini_text_chunks"
+            source_directory.mkdir()
+            (source_directory / "chunk_0001.txt").write_text(
+                "Birinci.", encoding="utf-8"
+            )
+
+            def gemini_cleaner(**_kwargs):
+                raise GeminiQuotaError("quota")
+
+            def groq_cleaner(**_kwargs):
+                raise GroqAuthenticationError("unavailable")
+
+            result = clean_text_with_fallback(
+                input_file=input_file,
+                output_file=output_file,
+                work_directory=work_directory,
+                gemini_cleaner=gemini_cleaner,
+                groq_cleaner=groq_cleaner,
+            )
+            self.assertEqual(result["status"], "completed_text_only")
+            self.assertEqual(
+                output_file.read_text(encoding="utf-8"), "Birinci.\n\nİkinci."
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

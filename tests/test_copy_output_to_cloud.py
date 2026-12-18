@@ -95,6 +95,51 @@ class CopyOutputToCloudTests(unittest.TestCase):
                     source_directory / "drive",
                 )
 
+    def test_book_and_page_range_copy_reuses_existing_hierarchy(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = root / "output" / "insan-olmak-engin-gectan"
+            destination = root / "drive" / "Podcasts" / "Insan olmak"
+            source.mkdir(parents=True)
+            filename = "insan-olmak-engin-gectan_52-56_edge.mp3"
+            output = source / filename
+            output.write_bytes(b"first")
+            (source / "insan-olmak-engin-gectan_57-60_edge.mp3").write_bytes(
+                b"other range"
+            )
+            relative = Path("insan-olmak-engin-gectan") / "52-56"
+
+            first = copy_output_to_cloud(
+                source,
+                destination,
+                target_relative_path=relative,
+                file_prefix="insan-olmak-engin-gectan_52-56",
+            )
+            copied_file = first / filename
+            self.assertEqual(copied_file.read_bytes(), b"first")
+            self.assertFalse(
+                (first / "insan-olmak-engin-gectan_57-60_edge.mp3").exists()
+            )
+
+            output.write_bytes(b"updated")
+            repeated = copy_output_to_cloud(
+                source,
+                destination,
+                target_relative_path=relative,
+                file_prefix="insan-olmak-engin-gectan_52-56",
+            )
+            self.assertEqual(repeated, first)
+            self.assertEqual(copied_file.read_bytes(), b"updated")
+            self.assertFalse((destination / "insan-olmak-engin-gectan_1").exists())
+
+            other_range = copy_output_to_cloud(
+                source,
+                destination,
+                target_relative_path=Path("insan-olmak-engin-gectan") / "57-60",
+                file_prefix="insan-olmak-engin-gectan_57-60",
+            )
+            self.assertEqual(other_range.parent, first.parent)
+
 
 if __name__ == "__main__":
     unittest.main()
