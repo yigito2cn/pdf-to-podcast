@@ -26,6 +26,7 @@ from pipeline.app_paths import (
 )
 from pipeline.credentials import API_KEYS as CREDENTIAL_API_KEYS
 from pipeline.credentials import store_api_keys
+from pipeline.output_names import book_name, output_prefix
 
 
 PROJECT_DIR = get_project_directory()
@@ -65,9 +66,7 @@ class JobRecord:
 
     @property
     def output_directory(self) -> Path:
-        return OUTPUT_ROOT / (
-            f"{self.state['start_page']}-{self.state['end_page']}"
-        )
+        return OUTPUT_ROOT / book_name(str(self.state["pdf_file"]))
 
 
 def load_job_records(
@@ -131,7 +130,12 @@ def parse_target_minutes(value: str) -> float | None:
 def existing_output_files(
     output_directory: Path,
     outputs: dict[str, Any],
+    prefix: str | None = None,
 ) -> list[Path]:
+    if prefix is not None:
+        candidates = sorted(output_directory.glob(f"{prefix}_*"))
+        candidates.extend(Path(str(value)) for value in outputs.values() if value)
+        return list(dict.fromkeys(path for path in candidates if path.is_file()))
     candidates = [
         output_directory / "clean_text.txt",
         output_directory / "readaloud.pdf",
@@ -741,7 +745,16 @@ class PodcastApp:
         state = record.state
         pdf_file = Path(str(state["pdf_file"]))
         command = pipeline_script_command("podcast_from_pdf")
-        clean_text_file = record.output_directory / "clean_text.txt"
+        prefix = output_prefix(
+            str(state["pdf_file"]), int(state["start_page"]), int(state["end_page"])
+        )
+        clean_text_file = record.output_directory / f"{prefix}_clean_text.txt"
+        outputs = state.get("outputs", {})
+        recorded_clean_text = (
+            outputs.get("clean_text") if isinstance(outputs, dict) else None
+        )
+        if not clean_text_file.is_file() and recorded_clean_text:
+            clean_text_file = Path(str(recorded_clean_text))
         stage = str(state.get("stage", ""))
         status = str(state.get("status", ""))
         text_ready_for_tts = clean_text_file.is_file() and (
@@ -985,6 +998,11 @@ class PodcastApp:
         self.output_files = existing_output_files(
             output_directory,
             outputs if isinstance(outputs, dict) else {},
+            output_prefix(
+                str(record.state["pdf_file"]),
+                int(record.state["start_page"]),
+                int(record.state["end_page"]),
+            ),
         )
 
         if not self.output_files:

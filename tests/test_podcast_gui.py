@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from podcast_gui import (
     GROQ_API_KEY_URL,
+    JobRecord,
     PodcastApp,
     existing_output_files,
     load_job_records,
@@ -74,6 +75,23 @@ class PodcastGuiTests(unittest.TestCase):
             output_files = existing_output_files(output_directory, {})
 
         self.assertTrue(set(mp3_files).issubset(output_files))
+
+    def test_outputs_are_filtered_to_selected_page_range(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            selected = directory / "insan_olmak_9-15_edge.mp3"
+            other = directory / "insan_olmak_16-20_edge.mp3"
+            selected.touch()
+            other.touch()
+            files = existing_output_files(directory, {}, "insan_olmak_9-15")
+            self.assertEqual(files, [selected])
+
+    def test_job_record_uses_book_output_directory(self) -> None:
+        record = JobRecord(
+            work_directory=Path("work"),
+            state={"pdf_file": "insan olmak.pdf", "start_page": 9, "end_page": 15},
+        )
+        self.assertEqual(record.output_directory.name, "insan_olmak")
 
     def test_cloud_output_directory_is_passed_to_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
