@@ -6,11 +6,49 @@ from unittest.mock import patch
 from pipeline.job_state import JobState, JobStateStore
 from podcast_from_pdf import (
     find_sentence_safe_tts_start,
+    merge_tts_provider_audio,
     run_tts_stage,
 )
 
 
 class UnifiedTtsStageTests(unittest.TestCase):
+    def test_hybrid_merge_names_outputs_with_book_range_and_providers(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            audio = root / "audio"
+            edge = root / "edge"
+            audio.mkdir()
+            edge.mkdir()
+            (audio / "tts_chunk_0001.wav").touch()
+            (edge / "tts_chunk_0002.mp3").touch()
+            store = JobStateStore(root / "work")
+            state = JobState(
+                job_id="job", pdf_file="insan_olmak.pdf", pdf_sha256="hash",
+                start_page=9, end_page=15,
+            )
+            store.save(state)
+            with patch("podcast_from_pdf.subprocess.run") as run:
+                run.return_value.returncode = 0
+                merged = merge_tts_provider_audio(
+                    chunk_directory=root / "chunks",
+                    audio_directory=audio,
+                    edge_audio_directory=edge,
+                    edge_start_chunk=2,
+                    output_directory=root / "output",
+                    state=state,
+                    state_store=store,
+                )
+            self.assertTrue(merged)
+            command = run.call_args.args[0]
+            self.assertEqual(
+                Path(command[command.index("--output-audio") + 1]).name,
+                "insan_olmak_9-15_gemini_edge.wav",
+            )
+            self.assertEqual(
+                Path(store.load().outputs["podcast_merged_report"]).name,
+                "insan_olmak_9-15_gemini_edge_merged_report.json",
+            )
+
     def test_resume_moves_back_when_previous_chunk_ends_mid_sentence(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -224,8 +262,16 @@ class UnifiedTtsStageTests(unittest.TestCase):
             reloaded = store.load()
             self.assertEqual(reloaded.status, "completed")
             self.assertTrue(Path(reloaded.outputs["podcast"]).is_file())
+            self.assertEqual(
+                Path(reloaded.outputs["podcast"]).name,
+                "book_1-1_edge_merged.wav",
+            )
             self.assertTrue(
                 Path(reloaded.outputs["podcast_edge"]).is_file()
+            )
+            self.assertEqual(
+                Path(reloaded.outputs["podcast_edge"]).name,
+                "book_1-1_edge.mp3",
             )
 
     def test_edge_output_is_generated_after_gemini_success(self) -> None:

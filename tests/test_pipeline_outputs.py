@@ -62,7 +62,8 @@ class PipelineOutputTests(unittest.TestCase):
                     state=state,
                 )
 
-            pdf_file = output_directory / "readaloud.pdf"
+            pdf_file = output_directory / "book_1-1_readaloud.pdf"
+            self.assertEqual(text_file.name, "book_1-1_clean_text.txt")
             self.assertEqual(
                 text_file.read_text(encoding="utf-8"),
                 "Temiz Türkçe metin.",

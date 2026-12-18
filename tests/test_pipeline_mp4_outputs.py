@@ -14,12 +14,16 @@ class PipelineMp4OutputTests(unittest.TestCase):
             output_directory = root / "output" / "8-334"
             output_directory.mkdir(parents=True)
             audio_files = (
-                output_directory / "podcast.wav",
-                output_directory / "podcast_edge.mp3",
-                output_directory / "podcast_partial.wav",
+                output_directory / "book_8-334_gemini.wav",
+                output_directory / "book_8-334_edge.mp3",
+                output_directory / "book_8-334_gemini_partial.wav",
             )
             for audio_file in audio_files:
                 audio_file.write_bytes(b"audio")
+            other_range = output_directory / "book_1-2_edge.mp3"
+            other_range.write_bytes(b"other")
+            generated_mp3 = output_directory / "book_8-334_gemini.mp3"
+            generated_mp3.write_bytes(b"old mp3")
 
             state_store = JobStateStore(root / "work")
             state_store.save(
@@ -55,21 +59,21 @@ class PipelineMp4OutputTests(unittest.TestCase):
                 )
 
             self.assertEqual(converter.call_count, len(audio_files))
-            mp3_converter.assert_called_once_with(output_directory / "podcast.mp4")
+            self.assertEqual(mp3_converter.call_count, 2)
             self.assertTrue(all(audio_file.is_file() for audio_file in audio_files))
-            self.assertTrue((output_directory / "podcast.mp3").is_file())
+            self.assertTrue((output_directory / "book_8-334_gemini.mp3").is_file())
             self.assertEqual(
                 {file.name for file in mp4_files},
                 {
-                    "podcast.mp4",
-                    "podcast_edge.mp4",
-                    "podcast_partial.mp4",
+                    "book_8-334_gemini.mp4",
+                    "book_8-334_edge.mp4",
+                    "book_8-334_gemini_partial.mp4",
                 },
             )
             state = state_store.load()
             self.assertEqual(
-                state.outputs["podcast_mp3"],
-                str((output_directory / "podcast.mp3").resolve()),
+                state.outputs["book_8-334_gemini_mp3"],
+                str((output_directory / "book_8-334_gemini.mp3").resolve()),
             )
             self.assertEqual(
                 {
@@ -78,9 +82,9 @@ class PipelineMp4OutputTests(unittest.TestCase):
                     if key.endswith("_mp4")
                 },
                 {
-                    "podcast_mp4",
-                    "podcast_edge_mp4",
-                    "podcast_partial_mp4",
+                    "book_8-334_gemini_mp4",
+                    "book_8-334_edge_mp4",
+                    "book_8-334_gemini_partial_mp4",
                 },
             )
 

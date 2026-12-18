@@ -30,6 +30,7 @@ from pipeline.edge_tts_provider import (
     generate_edge_tts,
 )
 from pipeline.mp4 import create_audio_mp3_from_mp4, create_audio_mp4
+from pipeline.output_names import book_name, output_prefix
 from pipeline.config import PRESERVE_API_KEYS_ENV, load_project_environment
 from pipeline.text_provider import clean_text_with_fallback
 from split_text_for_tts import prepare_tts_chunks
@@ -517,9 +518,10 @@ def run_gemini_stage(
 ) -> Path:
     """Gemini ve Groq fallback metin aşamasını çalıştırır."""
 
-    final_output_file = (
-        output_directory / "clean_text.txt"
-    )
+    if state is None:
+        raise ValueError("Çıktı adı için iş durumu gereklidir.")
+    prefix = output_prefix(state.pdf_file, state.start_page, state.end_page)
+    final_output_file = output_directory / f"{prefix}_clean_text.txt"
 
     if force and final_output_file.exists():
         final_output_file.unlink()
@@ -539,7 +541,7 @@ def run_gemini_stage(
         exist_ok=True,
     )
 
-    readaloud_file = output_directory / "readaloud.pdf"
+    readaloud_file = output_directory / f"{prefix}_readaloud.pdf"
     create_pdf(
         input_file=final_output_file,
         output_file=readaloud_file,
@@ -644,8 +646,8 @@ def initialize_job(
     )
 
 
-def get_output_directory(start_page: int, end_page: int) -> Path:
-    return OUTPUT_ROOT / f"{start_page}-{end_page}"
+def get_output_directory(pdf_file: str | Path) -> Path:
+    return OUTPUT_ROOT / book_name(pdf_file)
 
 
 def resolve_output_directory(
@@ -653,18 +655,31 @@ def resolve_output_directory(
     state: JobState,
     work_directory: Path,
 ) -> Path:
-    output_directory = get_output_directory(
-        state.start_page,
-        state.end_page,
-    )
+    output_directory = get_output_directory(state.pdf_file)
     legacy_output_directory = OUTPUT_ROOT / work_directory.name
-
     output_directory.mkdir(parents=True, exist_ok=True)
-    if legacy_output_directory != output_directory:
-        for legacy_file in legacy_output_directory.glob("*"):
-            target_file = output_directory / legacy_file.name
-            if legacy_file.is_file() and not target_file.exists():
-                shutil.copy2(legacy_file, target_file)
+    prefix = output_prefix(state.pdf_file, state.start_page, state.end_page)
+    owner_file = output_directory / f".{prefix}.job_id"
+    try:
+        with owner_file.open("x", encoding="utf-8") as owner:
+            owner.write(state.job_id)
+    except FileExistsError:
+        if owner_file.read_text(encoding="utf-8") != state.job_id:
+            raise ValueError(
+                f"Çıktı adı başka bir işe ait: {output_directory / prefix}. "
+                "PDF dosyasına farklı bir ad verin."
+            )
+    clean_text = output_directory / f"{prefix}_clean_text.txt"
+    if not clean_text.exists():
+        recorded_clean_text = state.outputs.get("clean_text")
+        candidates = []
+        if recorded_clean_text:
+            candidates.append(Path(recorded_clean_text))
+        candidates.append(legacy_output_directory / "clean_text.txt")
+        for source in candidates:
+            if source.is_file() and source.resolve() != clean_text.resolve():
+                shutil.copy2(source, clean_text)
+                break
 
     return output_directory
 
@@ -709,26 +724,34 @@ def create_audio_mp4_outputs(
     output_directory: Path,
     state_store: JobStateStore,
 ) -> list[Path]:
+    state = state_store.load()
+    prefix = output_prefix(state.pdf_file, state.start_page, state.end_page)
     audio_files = sorted(
         file
-        for file in output_directory.rglob("*")
-        if file.is_file() and file.suffix.lower() in {".mp3", ".wav"}
+        for file in output_directory.glob(f"{prefix}_*")
+        if (
+            file.is_file()
+            and file.suffix.lower() in {".mp3", ".wav"}
+            and not (
+                file.suffix.lower() == ".mp3"
+                and file.with_suffix(".wav").is_file()
+            )
+        )
     )
     if not audio_files:
         return []
 
-    state = state_store.load()
     mp4_files = []
     for audio_file in audio_files:
         mp4_file = create_audio_mp4(audio_file)
         state.outputs[f"{audio_file.stem}_mp4"] = str(mp4_file.resolve())
         mp4_files.append(mp4_file)
         print(f"MP4 oluşturuldu: {mp4_file}")
-    podcast_mp4 = output_directory / "podcast.mp4"
-    if podcast_mp4.is_file():
-        podcast_mp3 = create_audio_mp3_from_mp4(podcast_mp4)
-        state.outputs["podcast_mp3"] = str(podcast_mp3.resolve())
-        print(f"MP3 oluşturuldu: {podcast_mp3}")
+    for mp4_file in mp4_files:
+        if mp4_file.with_suffix(".wav") in audio_files:
+            podcast_mp3 = create_audio_mp3_from_mp4(mp4_file)
+            state.outputs[f"{mp4_file.stem}_mp3"] = str(podcast_mp3.resolve())
+            print(f"MP3 oluşturuldu: {podcast_mp3}")
     state_store.save(state)
     return mp4_files
 
@@ -789,9 +812,18 @@ def merge_tts_provider_audio(
     if not has_gemini_audio and not has_edge_audio:
         return False
 
-    final_audio = output_directory / "podcast.wav"
-    merged_text = output_directory / "podcast_merged.txt"
-    report_file = output_directory / "podcast_merged_report.json"
+    prefix = output_prefix(state.pdf_file, state.start_page, state.end_page)
+    if has_edge_audio:
+        provider = (
+            "gemini_edge"
+            if has_gemini_audio and edge_start_chunk is not None and edge_start_chunk > 1
+            else "edge_merged"
+        )
+    else:
+        provider = "gemini"
+    final_audio = output_directory / f"{prefix}_{provider}.wav"
+    merged_text = output_directory / f"{prefix}_{provider}_merged.txt"
+    report_file = output_directory / f"{prefix}_{provider}_merged_report.json"
     command = pipeline_script_command(
         "merge_existing_tts_audio",
         (
@@ -849,7 +881,8 @@ def run_tts_stage(
     edge_audio_directory = work_directory / "edge_audio"
     manifest_file = work_directory / "tts_manifest.json"
     report_file = work_directory / "tts_generation_report.json"
-    final_file = output_directory / "podcast.wav"
+    prefix = output_prefix(state.pdf_file, state.start_page, state.end_page)
+    final_file = output_directory / f"{prefix}_gemini.wav"
 
     try:
         chunk_result = prepare_tts_chunks(
@@ -919,7 +952,7 @@ def run_tts_stage(
         if candidate_start <= chunk_result["total_chunks"]:
             edge_start_chunk = candidate_start
 
-    edge_final_file = output_directory / "podcast_edge.mp3"
+    edge_final_file = output_directory / f"{prefix}_edge.mp3"
     edge_failed = False
     edge_completed_all = False
     try:
@@ -1057,7 +1090,8 @@ def main() -> None:
                 state=state,
                 work_directory=work_directory,
             )
-            clean_text_file = output_directory / "clean_text.txt"
+            prefix = output_prefix(state.pdf_file, state.start_page, state.end_page)
+            clean_text_file = output_directory / f"{prefix}_clean_text.txt"
             if not clean_text_file.exists():
                 raise FileNotFoundError(
                     f"Temiz metin bulunamadı: {clean_text_file}"

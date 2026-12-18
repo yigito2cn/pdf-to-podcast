@@ -10,14 +10,14 @@ kota durumunda kaldigi yerden devam edebilen Python pipeline'i.
 - Secilen fiziksel PDF sayfalarindan metin cikarma
 - Mekanik on temizlik ve Gemini metin temizligi
 - Gemini kullanilamazsa Groq metin fallback'i
-- Her durumda `clean_text.txt` ve `readaloud.pdf` uretimi
+- Temiz metin ve Read Aloud PDF uretimi
 - Gemini podcast WAV'i ve her TTS isinin sonunda ayri Edge TTS MP3 ciktisi
 - WAV ve MP3 dosyalari icin VLC uyumlu SRT altyazilari
 - Ses ciktilari icin altyazisi gomulu MP4 surumleri
-- `podcast.mp4` sesinden son asamada `podcast.mp3` olusturma
+- WAV ciktisindan MP3 olusturma
 - Chunk bazli cache, atomik state ve kota sonrasi resume
 - Tamamlanan seslerden otomatik kismi podcast
-- `work/<job-id>` ve `output/<baslangic>-<bitis>` dizinleri
+- `work/<is-adi>` ve `output/<pdf-adi>` dizinleri
 - Yeni is, is gecmisi ve ciktilar icin sekmeli masaustu arayuzu
 
 ## Gereksinimler
@@ -170,12 +170,12 @@ python .\podcast_from_pdf.py `
 ```
 
 Gemini kotasi dolsa bile TTS asamasinin sonunda Edge TTS ayri bir
-`podcast_edge.mp3` olusturmayi dener. Edge TTS de yarida kesilirse dogrulanmis
+`<pdf-adi>_<baslangic>-<bitis>_edge.mp3` olusturmayi dener. Edge TTS de yarida kesilirse dogrulanmis
 MP3 parcalari korunur; ayni komut yeniden calistirildiginda mevcut cache
 kullanilir. Edge TTS internet erisimi gerektirdiginden baglanti hatalarinda
 MP3 olusturulamayabilir; hata job durumuna ve islem gunlugune yazilir.
 
-`podcast.wav`, `podcast_edge.mp3` ve kismi ses dosyalarinin yaninda VLC'nin
+Ses ve kismi ses dosyalarinin yaninda VLC'nin
 otomatik bulabilecegi ayni taban adli `.srt` altyazilari da olusturulur.
 Zamanlama ses sureleri ve algilanan konusma duraklarina gore ayarlanir;
 duraksiz bolumlerde hece agirlikli tahmin kullanildigindan kesin hizalama
@@ -185,14 +185,22 @@ altyazi akisi icerir; VLC'de altyazi parcasini secerek goruntulenebilir.
 
 ## Ciktilar
 
-Her is sayfa araligiyla adlandirilir:
+Ornegin `insan_olmak.pdf` icin 9-15 sayfalari:
 
 ```text
-work/<job-id>/  # state, chunk ve cache dosyalari
-output/8-334/   # temiz metin, Read Aloud PDF ve podcast
+work/<is-adi>/                                  # state, chunk ve cache
+output/insan_olmak/insan_olmak_9-15_clean_text.txt
+output/insan_olmak/insan_olmak_9-15_readaloud.pdf
+output/insan_olmak/insan_olmak_9-15_gemini.wav
+output/insan_olmak/insan_olmak_9-15_edge.mp3
+output/insan_olmak/insan_olmak_9-15_gemini_edge.wav  # hibrit ses varsa
 ```
 
-Pipeline tamamlandiginda bu cikti klasorundeki dosyalar, alt klasor yapisi
+Eski islerde durum dosyasinda kayitli temiz metin korunur ve devam icin yeni
+ada kopyalanir; eski dosyalar silinmez. Ayni ada ve sayfa araligina sahip
+farkli PDF'lerin ciktilari carpisirsa is durdurulur; PDF'ye farkli ad verin.
+Pipeline tamamlandiginda kitap cikti
+klasorundeki dosyalar (ayni kitabin diger sayfa araliklari dahil), alt klasor yapisi
 korunarak `G:\Drive'ım\Podcasts\<cikti-klasoru>\` altina kopyalanir. Her
 kopyalama ayri bir klasor olusturur; ayni ad varsa sonuna numara eklenir.
 Desteklenen uzantilarla sinirli degildir; `.env` ve kimlik bilgisi dosyalari
