@@ -44,8 +44,12 @@ def build_best_available_text(
         source_directory = work_directory / "groq_text_chunks"
 
     source_files = sorted(source_directory.glob("chunk_*.txt"))
-    if not source_files:
-        source_text = input_file.read_text(encoding="utf-8-sig").strip()
+    source_text = input_file.read_text(encoding="utf-8-sig").strip()
+    chunks = [
+        source_file.read_text(encoding="utf-8-sig").strip()
+        for source_file in source_files
+    ]
+    if not chunks or "".join("".join(chunks).split()) != "".join(source_text.split()):
         write_text_atomic(output_file, source_text)
         return {
             "output_file": str(output_file),
@@ -58,8 +62,7 @@ def build_best_available_text(
     cleaned_count = 0
     source_fallback_count = 0
 
-    for source_file in source_files:
-        source_text = source_file.read_text(encoding="utf-8-sig").strip()
+    for source_file, source_text in zip(source_files, chunks):
         suffix = source_file.stem.removeprefix("chunk_")
         candidate_files = (
             work_directory
